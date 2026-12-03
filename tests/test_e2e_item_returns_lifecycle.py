@@ -139,7 +139,7 @@ async def test_cross_signature_batch_submission_dual_actions(db_session: AsyncSe
 
     mock_client = MagicMock()
     mock_client.submit_signed_document = AsyncMock(return_value="doc-999")
-    mock_client.wait_for_document = AsyncMock(return_value={"status": "CHECKED_OK"})
+    mock_client.wait_for_documents = AsyncMock(side_effect=lambda ids, **kw: {d: {"status": "CHECKED_OK"} for d in ids})
     sub_payload = {
         "signed_documents": [
             {"kiz_code": w_kiz, "order_id": 700301, "document_base64": "ZG9jX3c=", "signature_base64": "c2lnX3c=", "action": "WITHDRAWAL"},
@@ -245,7 +245,7 @@ async def test_scenario_1_post_sale_customer_return(db_session: AsyncSession):
 
     mock_client = MagicMock()
     mock_client.submit_signed_document = AsyncMock(return_value="doc-scen-1")
-    mock_client.wait_for_document = AsyncMock(return_value={"status": "CHECKED_OK"})
+    mock_client.wait_for_documents = AsyncMock(side_effect=lambda ids, **kw: {d: {"status": "CHECKED_OK"} for d in ids})
     sub_payload = {
         "signed_documents": [{"kiz_code": cis, "order_id": order.id, "document_base64": "ZG9jX3NjZW4x", "signature_base64": "c2lnX3NjZW4x", "action": "RETURN"}],
         "sign_mode": "client_cades",

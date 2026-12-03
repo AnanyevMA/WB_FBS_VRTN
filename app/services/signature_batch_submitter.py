@@ -20,6 +20,85 @@ from app.services.encryption import decrypt
 
 logger = logging.getLogger(__name__)
 
+# The browser waits for the whole submission: poll GIS MT for all documents at once and stop after this,
+# a document without a final status yet is left IN_PROGRESS for the recheck task
+SUBMIT_POLL_SECONDS = 30.0
+SUBMIT_POLL_INTERVAL_SECONDS = 2.0
+# Recheck the documents left IN_PROGRESS soon after submission, the periodic run is every 30 minutes
+RECHECK_AFTER_SUBMIT_SECONDS = (120, 600)
+TOKEN_EXPIRED_NOT_SENT = "Сессия Честного Знака истекла до отправки документа, он не отправлен. Подпишите пакет ещё раз."
+
+
+async def _submit_signed_documents(client: CZClient, signed_docs, results) -> tuple:
+    """
+    Sends every signed document to GIS MT and returns (submitted, failed_count),
+    where submitted is a list of (kiz_code, order_id, action, doc_id).
+
+    When the CZ token expires before anything is sent, CZUnauthorizedError is raised so the browser
+    refreshes the token and resends the batch. Once a document has been sent, the error is not raised:
+    a resend would submit the sent documents twice, so the documents not sent yet are recorded as FAILED
+    and stay in the batch for signing again.
+    """
+    submitted = []
+    failed = 0
+    for index, item in enumerate(signed_docs):
+        doc_type = item.get("type", "LK_RECEIPT")
+        doc_b64 = item.get("document_base64")
+        sig_b64 = item.get("signature_base64")
+        kiz_code = item.get("kiz_code")
+        order_id = item.get("order_id")
+        action = item.get("action", "WITHDRAWAL")
+
+        if not doc_b64 or not sig_b64:
+            continue
+
+        auth_error: Optional[CZUnauthorizedError] = None
+        try:
+            doc_id = await client.submit_signed_document(
+                document_type=doc_type,
+                document_base64=doc_b64,
+                signature_base64=sig_b64,
+                wait_for_result=False,
+            )
+        except CZUnauthorizedError as ue:
+            auth_error = ue
+        except Exception as e:
+            err_msg = str(e).lower()
+            if "401" in err_msg or "token expired" in err_msg or "token is expired" in err_msg:
+                auth_error = CZUnauthorizedError(str(e))
+            else:
+                failed += 1
+                results.append({"kiz_code": kiz_code, "order_id": order_id, "error": str(e), "status": "FAILED"})
+                logger.error(f"Error submitting batch signed doc for {kiz_code}: {e}")
+                continue
+
+        if auth_error is not None:
+            logger.warning(f"CZ session token expired during batch submission for {kiz_code}: {auth_error}")
+            if not submitted:
+                raise auth_error
+            for rest in signed_docs[index:]:
+                if rest.get("document_base64") and rest.get("signature_base64"):
+                    failed += 1
+                    results.append({
+                        "kiz_code": rest.get("kiz_code"),
+                        "order_id": rest.get("order_id"),
+                        "error": TOKEN_EXPIRED_NOT_SENT,
+                        "status": "FAILED",
+                    })
+            break
+
+        submitted.append((kiz_code, order_id, action, doc_id))
+    return submitted, failed
+
+
+def _schedule_recheck(seller_id: str) -> None:
+    try:
+        from app.agents.cz_token_refresher import recheck_in_progress_cz_documents
+        for countdown in RECHECK_AFTER_SUBMIT_SECONDS:
+            recheck_in_progress_cz_documents.apply_async(kwargs={"seller_id": seller_id}, countdown=countdown)
+    except Exception as exc:
+        logger.warning(f"Could not schedule a recheck of IN_PROGRESS documents for seller {seller_id}: {exc}")
+
 
 async def execute_signed_batch_submission(
     seller: Seller,
@@ -39,62 +118,41 @@ async def execute_signed_batch_submission(
 
     now = datetime.now(timezone.utc)
     successful_submissions = 0
+    in_progress_submissions = 0
     failed_submissions = 0
     results = []
 
     if sign_mode == "client_cades":
-        # Сначала отправляем все документы, потом ждем результатов: ГИС МТ отвечает 404 на документ,
-        # который еще не зарегистрирован, и пока отправляются остальные, первые успевают появиться
-        submitted = []
-        for item in signed_docs:
-            doc_type = item.get("type", "LK_RECEIPT")
-            doc_b64 = item.get("document_base64")
-            sig_b64 = item.get("signature_base64")
-            kiz_code = item.get("kiz_code")
-            order_id = item.get("order_id")
-            action = item.get("action", "WITHDRAWAL")
+        # The batch stays PROCESSING while it is sent, so a reloaded page cannot sign it again
+        previous_status = batch.status
+        batch.status = BatchStatus.PROCESSING
+        await db.commit()
+        try:
+            submitted, failed_submissions = await _submit_signed_documents(client, signed_docs, results)
+        except Exception:
+            batch.status = previous_status
+            await db.commit()
+            raise
 
-            if not doc_b64 or not sig_b64:
-                continue
-
-            try:
-                doc_id = await client.submit_signed_document(
-                    document_type=doc_type,
-                    document_base64=doc_b64,
-                    signature_base64=sig_b64,
-                    wait_for_result=False,
-                )
-            except CZUnauthorizedError as ue:
-                logger.warning(f"CZ session token expired during batch submission for {kiz_code}: {ue}")
-                raise ue
-            except Exception as e:
-                err_msg = str(e).lower()
-                if "401" in err_msg or "token expired" in err_msg or "token is expired" in err_msg:
-                    logger.warning(f"CZ auth error during batch submission for {kiz_code}: {e}")
-                    raise CZUnauthorizedError(str(e))
-                failed_submissions += 1
-                results.append({"kiz_code": kiz_code, "order_id": order_id, "error": str(e), "status": "FAILED"})
-                logger.error(f"Error submitting batch signed doc for {kiz_code}: {e}")
-                continue
-            submitted.append((kiz_code, order_id, action, doc_id))
+        # Сначала отправлены все документы, теперь ждем итог по всем сразу: ГИС МТ отвечает 404
+        # на документ, который еще не зарегистрирован
+        outcomes = await client.wait_for_documents(
+            [doc_id for _, _, _, doc_id in submitted],
+            timeout_seconds=SUBMIT_POLL_SECONDS,
+            interval_seconds=SUBMIT_POLL_INTERVAL_SECONDS,
+        )
 
         for kiz_code, order_id, action, doc_id in submitted:
-            is_confirmed = False
-            doc_status = "SUBMITTED"
+            outcome = outcomes.get(doc_id)
             error_reason: Optional[str] = None
-
-            try:
-                status_data = await client.wait_for_document(
-                    doc_id, max_attempts=12, interval_seconds=1.5, not_found_attempts=8
-                )
-                doc_status = str(status_data.get("status") or "CHECKED_OK")
+            if isinstance(outcome, dict):
+                doc_status = str(outcome.get("status") or "CHECKED_OK")
                 is_confirmed = True
-            except CZDocumentError as doc_err:
+            elif isinstance(outcome, CZDocumentError):
                 doc_status = "CHECKED_NOT_OK"
-                error_reason = getattr(doc_err, "message", str(doc_err)) or "Документ отклонен ГИС МТ"
+                error_reason = getattr(outcome, "message", str(outcome)) or "Документ отклонен ГИС МТ"
                 is_confirmed = False
-            except (TimeoutError, Exception) as poll_err:
-                logger.warning(f"Polling document {doc_id} ended with: {poll_err}")
+            else:
                 doc_status = "IN_PROGRESS"
                 is_confirmed = None
 
@@ -203,7 +261,7 @@ async def execute_signed_batch_submission(
                         )
 
             else:
-                successful_submissions += 1
+                in_progress_submissions += 1
                 results.append({"kiz_code": kiz_code, "order_id": order_id, "doc_id": doc_id, "status": "IN_PROGRESS", "cz_status": doc_status})
 
                 if ord_obj:
@@ -332,6 +390,9 @@ async def execute_signed_batch_submission(
 
     await db.commit()
 
+    if in_progress_submissions:
+        _schedule_recheck(str(seller.id))
+
     # Telegram notification
     if seller.telegram_bot_token_encrypted:
         try:
@@ -340,7 +401,7 @@ async def execute_signed_batch_submission(
             if target_chats:
                 bot_token = decrypt(seller.telegram_bot_token_encrypted)
                 tg = TelegramService(bot_token)
-                status_emoji = "✅" if failed_submissions == 0 else ("⚠️" if successful_submissions > 0 else "❌")
+                status_emoji = "✅" if failed_submissions == 0 else ("⚠️" if successful_submissions + in_progress_submissions > 0 else "❌")
                 tg_text = (
                     f"{status_emoji} <b>Пакет отчёта №<code>{batch.id[:8]}</code> обработан!</b>\n"
                     f"━━━━━━━━━━━━━━━━━━━━━━━━━━━\n"
@@ -349,6 +410,8 @@ async def execute_signed_batch_submission(
                 )
                 if successful_submissions > 0:
                     tg_text += f"✅ <b>Успешно подтверждено ГИС МТ:</b> {successful_submissions} документов\n"
+                if in_progress_submissions > 0:
+                    tg_text += f"⏳ <b>Отправлено, ГИС МТ ещё обрабатывает:</b> {in_progress_submissions} документов\n"
                 if failed_submissions > 0:
                     tg_text += f"❌ <b>Отклонено ГИС МТ:</b> {failed_submissions} документов\n"
                     failed_items = [r for r in results if r.get("status") == "FAILED"]
@@ -369,5 +432,6 @@ async def execute_signed_batch_submission(
         "batch_id": batch.id,
         "status": batch.status.value,
         "successful_submissions": successful_submissions,
+        "in_progress_submissions": in_progress_submissions,
         "failed_submissions": failed_submissions,
     }

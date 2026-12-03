@@ -115,7 +115,7 @@ async def test_signature_batches_api_flow():
 
         # 4. Submit signed batch (mock ГИС МТ True API)
         with patch("app.services.cz_client.CZClient.submit_signed_document", new_callable=AsyncMock) as mock_submit, \
-             patch("app.services.cz_client.CZClient.wait_for_document", new_callable=AsyncMock) as mock_wait:
+             patch("app.services.cz_client.CZClient.get_document_status", new_callable=AsyncMock) as mock_wait:
             mock_submit.return_value = "doc-uuid-12345"
             mock_wait.return_value = {"status": "CHECKED_OK"}
 
@@ -362,9 +362,9 @@ async def test_signature_batch_rejection_handling():
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test", headers={"Authorization": f"Bearer {auth_token}"}) as ac:
         with patch("app.services.cz_client.CZClient.submit_signed_document", new_callable=AsyncMock) as mock_submit, \
-             patch("app.services.cz_client.CZClient.wait_for_document", new_callable=AsyncMock) as mock_wait:
+             patch("app.services.cz_client.CZClient.get_document_status", new_callable=AsyncMock) as mock_wait:
             mock_submit.return_value = "doc-uuid-rejected"
-            mock_wait.side_effect = CZDocumentError("06: Код идентификации не найден в базе данных.")
+            mock_wait.return_value = {"status": "CHECKED_NOT_OK", "errors": ["06: Код идентификации не найден в базе данных."]}
 
             res_submit = await ac.post(
                 f"/api/v1/sellers/{seller_id}/kiz/signature-batches/{batch_id}/submit-signed",
@@ -470,7 +470,7 @@ async def test_signature_batch_notification_filters_group_chats():
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test", headers={"Authorization": f"Bearer {auth_token}"}) as ac:
         with patch("app.services.cz_client.CZClient.submit_signed_document", new_callable=AsyncMock) as mock_submit, \
-             patch("app.services.cz_client.CZClient.wait_for_document", new_callable=AsyncMock) as mock_wait, \
+             patch("app.services.cz_client.CZClient.get_document_status", new_callable=AsyncMock) as mock_wait, \
              patch("app.services.telegram_service.TelegramService.send_text", new_callable=AsyncMock) as mock_send_text:
 
             mock_submit.return_value = "doc-uuid-success"
@@ -536,7 +536,7 @@ async def test_signature_batch_notification_filters_group_chats():
 
     async with AsyncClient(transport=transport, base_url="http://test", headers={"Authorization": f"Bearer {auth_token}"}) as ac:
         with patch("app.services.cz_client.CZClient.submit_signed_document", new_callable=AsyncMock) as mock_submit, \
-             patch("app.services.cz_client.CZClient.wait_for_document", new_callable=AsyncMock) as mock_wait, \
+             patch("app.services.cz_client.CZClient.get_document_status", new_callable=AsyncMock) as mock_wait, \
              patch("app.services.telegram_service.TelegramService.send_text", new_callable=AsyncMock) as mock_send_text:
 
             mock_submit.return_value = "doc-uuid-success-2"

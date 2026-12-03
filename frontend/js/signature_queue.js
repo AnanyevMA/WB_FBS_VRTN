@@ -420,9 +420,11 @@ async function loadSignatureBatches() {
         const batches = await apiFetch(`/sellers/${currentSellerId}/kiz/signature-batches`);
         currentSignatureBatches = batches || [];
 
-        // Find first batch pending signature or partially completed with remaining items
+        // Find first batch pending signature, being sent, or partially completed with items left to sign
+        // (a batch whose rejected documents were found later by the recheck has nothing left to sign)
         const pendingBatch = currentSignatureBatches.find(b => b.status === 'PENDING_SIGNATURE')
-            || currentSignatureBatches.find(b => b.status === 'PARTIALLY_COMPLETED');
+            || currentSignatureBatches.find(b => b.status === 'PROCESSING')
+            || currentSignatureBatches.find(b => b.status === 'PARTIALLY_COMPLETED' && b.has_items_to_sign !== false);
         if (pendingBatch) {
             const details = await apiFetch(`/sellers/${currentSellerId}/kiz/signature-batches/${pendingBatch.id}`);
             activeBatchDetails = details;
@@ -489,9 +491,11 @@ function renderActiveBatch(batch) {
     const dateStr = batch.created_at ? new Date(batch.created_at).toLocaleString('ru-RU') : '—';
     const sourceIcon = batch.source === 'auto' ? '⚡ Автоматически (WB API)' : (batch.source === 'telegram' ? '📱 Telegram-бот' : (batch.source === 'wb_warehouse_sale' ? '🏭 Склад WB (FBO)' : '🌐 Веб-загрузка'));
     const isPartially = batch.status === 'PARTIALLY_COMPLETED';
-    const statusBadge = isPartially
-        ? '<span class="badge" style="background: rgba(59, 130, 246, 0.2); color: #60a5fa; font-weight: 600;">⚠️ Частично обработан</span>'
-        : '<span class="badge" style="background: rgba(245, 158, 11, 0.2); color: #fbbf24;">Ожидает подписания ЭЦП</span>';
+    const statusBadge = batch.status === 'PROCESSING'
+        ? '<span class="badge" style="background: rgba(59, 130, 246, 0.2); color: #60a5fa; font-weight: 600;">⏳ Отправляется в ГИС МТ</span>'
+        : (isPartially
+            ? '<span class="badge" style="background: rgba(59, 130, 246, 0.2); color: #60a5fa; font-weight: 600;">⚠️ Частично обработан</span>'
+            : '<span class="badge" style="background: rgba(245, 158, 11, 0.2); color: #fbbf24;">Ожидает подписания ЭЦП</span>');
 
     container.innerHTML = `
         <div class="glass-card" style="border: 1px solid rgba(124, 58, 237, 0.4); box-shadow: 0 4px 20px rgba(124, 58, 237, 0.1);">
@@ -885,6 +889,8 @@ function renderBatchesHistory(batches) {
             statusBadge = '<span class="badge" style="background:rgba(239,68,68,0.2); color:#f87171;">❌ Ошибка</span>';
         } else if (b.status === 'CANCELLED') {
             statusBadge = '<span class="badge" style="background:rgba(148,163,184,0.2); color:#94a3b8;">Отменён</span>';
+        } else if (b.status === 'PROCESSING') {
+            statusBadge = '<span class="badge" style="background:rgba(59,130,246,0.2); color:#60a5fa;">⏳ Отправляется</span>';
         }
 
         return `
@@ -897,7 +903,7 @@ function renderBatchesHistory(batches) {
                 <td>${b.signed_by || '—'}</td>
                 <td style="font-size:12px; color:var(--text-muted);">${dateStr}</td>
                 <td>
-                    ${(b.status === 'PENDING_SIGNATURE' || b.status === 'PARTIALLY_COMPLETED') ? `
+                    ${(b.status === 'PENDING_SIGNATURE' || (b.status === 'PARTIALLY_COMPLETED' && b.has_items_to_sign !== false)) ? `
                         <div style="display: flex; gap: 4px;">
                             <button class="btn btn-primary btn-sm" onclick="selectBatchToSign('${b.id}')" style="padding: 4px 8px; font-size: 11px;">
                                 ✍️ Подписать
@@ -1024,7 +1030,7 @@ async function submitBatchSigningAction(batchId) {
         }
 
         // 2. Submit signed documents
-        showToast('Честный Знак', 'Отправка подписанного пакета в ГИС МТ...', 'info');
+        showToast('Честный Знак', 'Отправка подписанного пакета в ГИС МТ, это займёт до минуты. Не обновляйте страницу.', 'info');
         const submitRes = await apiFetch(`/sellers/${currentSellerId}/kiz/signature-batches/${batchId}/submit-signed`, {
             method: 'POST',
             body: JSON.stringify({
@@ -1034,10 +1040,18 @@ async function submitBatchSigningAction(batchId) {
             })
         });
 
-        if (submitRes.failed_submissions > 0) {
-            showToast('Внимание', `Отправлено: ${submitRes.successful_submissions}, отклонено ГИС МТ: ${submitRes.failed_submissions}`, 'warning');
+        const confirmedCount = submitRes.successful_submissions || 0;
+        const inProgressCount = submitRes.in_progress_submissions || 0;
+        const failedCount = submitRes.failed_submissions || 0;
+        const inProgressNote = inProgressCount > 0
+            ? `, ещё обрабатывает ГИС МТ: ${inProgressCount} (итог проверится автоматически через несколько минут)`
+            : '';
+        if (failedCount > 0) {
+            showToast('Внимание', `Подтверждено ГИС МТ: ${confirmedCount}${inProgressNote}, отклонено: ${failedCount}`, 'warning');
+        } else if (inProgressCount > 0) {
+            showToast('Пакет отправлен', `Подтверждено ГИС МТ: ${confirmedCount}${inProgressNote}`, 'info');
         } else {
-            showToast('Успешно', `Пакет обработан! Успешно подтверждено: ${submitRes.successful_submissions} документов`, 'success');
+            showToast('Успешно', `Пакет обработан! Успешно подтверждено: ${confirmedCount} документов`, 'success');
         }
         await loadSignatureBatches();
         if (typeof loadDashboard === 'function') await loadDashboard();

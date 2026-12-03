@@ -57,7 +57,7 @@ async def _submit_withdrawal(db, seller: Seller, cis: str, order_id: int) -> dic
         "kiz_code": cis, "order_id": order_id, "action": "WITHDRAWAL",
     }]}
     with patch("app.services.cz_client.CZClient.submit_signed_document", new_callable=AsyncMock, return_value="doc-resale"), \
-         patch("app.services.cz_client.CZClient.wait_for_document", new_callable=AsyncMock, return_value={"status": "CHECKED_OK"}):
+         patch("app.services.cz_client.CZClient.get_document_status", new_callable=AsyncMock, return_value={"status": "CHECKED_OK"}):
         return await execute_signed_batch_submission(seller=seller, batch=batch, payload=payload, db=db)
 
 

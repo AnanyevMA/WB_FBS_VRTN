@@ -40,6 +40,10 @@ from app.services.crypto_service import sign_document
 logger = logging.getLogger(__name__)
 
 
+DOC_CONFIRMED_STATUSES = ("CHECKED_OK", "ACCEPTED", "SUCCESS", "COMPLETED")
+DOC_REJECTED_STATUSES = ("CHECKED_NOT_OK", "PROCESSING_ERROR", "PARSE_ERROR", "FAILED", "CANCELLED")
+
+
 class CZAPIError(Exception):
     """Base error for Честный Знак / СУЗ API."""
     def __init__(self, message: str, status_code: int = 0, response_body: str = ""):
@@ -824,22 +828,13 @@ class CZClient:
             status = str(status_data.get("status") or "").upper()
 
             # Терминальный успех
-            if status in ("CHECKED_OK", "ACCEPTED", "SUCCESS", "COMPLETED"):
+            if status in DOC_CONFIRMED_STATUSES:
                 logger.info(f"Документ {doc_id} успешно подтвержден ГИС МТ (status={status})")
                 return status_data
 
             # Терминальное отклонение
-            if status in ("CHECKED_NOT_OK", "PROCESSING_ERROR", "PARSE_ERROR", "FAILED", "CANCELLED"):
-                err_text = self.extract_document_error_text(status_data)
-                logger.error(f"Документ {doc_id} отклонен ГИС МТ ({status}): {err_text}")
-                raise CZDocumentError(
-                    message=f"Документ {doc_id} отклонен ГИС МТ: {err_text}",
-                    status_code=422,
-                    response_body=json.dumps(status_data, ensure_ascii=False) if isinstance(status_data, dict) else str(status_data),
-                    errors=status_data.get("errors") or [],
-                    common_errors=status_data.get("commonErrors") or [],
-                    doc_id=doc_id,
-                )
+            if status in DOC_REJECTED_STATUSES:
+                raise self._document_rejection(doc_id, status, status_data)
 
             # Промежуточный статус
             if status in ("IN_PROGRESS", "PROCESSING", "PENDING", "WAIT_FOR_CONTINUATION", ""):
@@ -853,6 +848,73 @@ class CZClient:
             f"Превышен таймаут ожидания обработки документа {doc_id} в ГИС МТ "
             f"({max_attempts * interval_seconds:.0f} сек)"
         )
+
+    def _document_rejection(self, doc_id: str, status: str, status_data: dict) -> "CZDocumentError":
+        err_text = self.extract_document_error_text(status_data)
+        logger.error(f"Документ {doc_id} отклонен ГИС МТ ({status}): {err_text}")
+        return CZDocumentError(
+            message=f"Документ {doc_id} отклонен ГИС МТ: {err_text}",
+            status_code=422,
+            response_body=json.dumps(status_data, ensure_ascii=False) if isinstance(status_data, dict) else str(status_data),
+            errors=status_data.get("errors") or [],
+            common_errors=status_data.get("commonErrors") or [],
+            doc_id=doc_id,
+        )
+
+    async def wait_for_documents(
+        self,
+        doc_ids: list[str],
+        timeout_seconds: float = 30.0,
+        interval_seconds: float = 2.0,
+        pg: str = "lp",
+    ) -> dict:
+        """
+        Опрашивает несколько документов по кругу, пока все не получат итоговый статус
+        или не выйдет общее время timeout_seconds.
+
+        Возвращает {doc_id: итог}: словарь ответа True API для принятого документа,
+        CZDocumentError для отклоненного и None для документа без итога
+        (404 «не найден», промежуточный статус, сетевая ошибка или истекший токен).
+        Сам метод не бросает исключений: документы уже отправлены, и их нельзя потерять.
+        """
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + timeout_seconds
+        outcomes: dict = {doc_id: None for doc_id in doc_ids}
+        pending = list(outcomes)
+
+        while pending:
+            still_pending = []
+            for doc_id in pending:
+                try:
+                    status_data = await self.get_document_status(doc_id, pg=pg)
+                except CZUnauthorizedError as auth_err:
+                    logger.warning(f"Опрос документов прерван, токен ЧЗ недействителен: {auth_err}")
+                    return outcomes
+                except Exception as poll_err:
+                    if not (isinstance(poll_err, CZAPIError) and poll_err.status_code == 404):
+                        logger.warning(f"Опрос документа {doc_id}: {poll_err}")
+                    still_pending.append(doc_id)
+                    continue
+
+                status = str(status_data.get("status") or "").upper()
+                if status in DOC_CONFIRMED_STATUSES:
+                    outcomes[doc_id] = status_data
+                elif status in DOC_REJECTED_STATUSES:
+                    outcomes[doc_id] = self._document_rejection(doc_id, status, status_data)
+                else:
+                    still_pending.append(doc_id)
+
+            pending = still_pending
+            if not pending or loop.time() + interval_seconds >= deadline:
+                break
+            await asyncio.sleep(interval_seconds)
+
+        if pending:
+            logger.info(
+                f"ГИС МТ не выдал итог по {len(pending)} из {len(outcomes)} документов за {timeout_seconds:.0f} с, "
+                "их проверит фоновая перепроверка"
+            )
+        return outcomes
 
     async def withdraw_from_circulation(
         self,

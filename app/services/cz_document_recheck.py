@@ -1,8 +1,8 @@
 """
 Recheck of signature batch documents left in IN_PROGRESS.
 
-The batch submitter waits only a few seconds for GIS MT to register a document. A document it did
-not see in time is recorded as IN_PROGRESS, and before this service nothing asked about it again,
+The batch submitter waits only about half a minute for GIS MT to register its documents. A document
+it did not see in time is recorded as IN_PROGRESS, and before this service nothing asked about it again,
 while the reconcile button and the batch builder treat an IN_PROGRESS document as done.
 This service asks True API for the final status of every such document and records it.
 """
@@ -18,14 +18,16 @@ from sqlalchemy.orm.attributes import flag_modified
 from app.models.kiz import BatchStatus, KizSignatureBatch
 from app.models.order import Order
 from app.models.seller import Seller
-from app.services.cz_client import CZAPIError, CZClient, CZUnauthorizedError
+from app.services.cz_client import (
+    DOC_CONFIRMED_STATUSES as CONFIRMED_DOC_STATUSES,
+    DOC_REJECTED_STATUSES as REJECTED_DOC_STATUSES,
+    CZAPIError,
+    CZClient,
+    CZUnauthorizedError,
+)
 from app.services.encryption import decrypt
 
 logger = logging.getLogger(__name__)
-
-CONFIRMED_DOC_STATUSES = {"CHECKED_OK", "ACCEPTED", "SUCCESS", "COMPLETED"}
-REJECTED_DOC_STATUSES = {"CHECKED_NOT_OK", "PROCESSING_ERROR", "PARSE_ERROR", "FAILED", "CANCELLED"}
-
 
 def _batch_status(results: List[Dict[str, Any]]) -> BatchStatus:
     failed = sum(1 for r in results if r.get("status") == "FAILED")
@@ -88,6 +90,8 @@ async def _recheck_with_client(
             .where(
                 KizSignatureBatch.seller_id == str(seller.id),
                 KizSignatureBatch.signed_at.isnot(None),
+                # A batch being submitted right now gets its statuses from the submitter
+                KizSignatureBatch.status != BatchStatus.PROCESSING,
                 cast(KizSignatureBatch.submission_results, String).like('%"IN_PROGRESS"%'),
             )
             .order_by(KizSignatureBatch.signed_at)

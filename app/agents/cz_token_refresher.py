@@ -7,7 +7,7 @@ before expiration using UKEP signature authentication and updates DB records & a
 import asyncio
 from datetime import datetime, timezone
 import logging
-from typing import Dict, Any, List
+from typing import Dict, Any, List, Optional
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -255,8 +255,11 @@ def sync_active_orders_cz_status(self=None) -> Dict[str, Any]:
 RECHECK_ALERT_MAX_AGE_HOURS = 72
 
 
-async def recheck_in_progress_cz_documents_async() -> Dict[str, Any]:
-    """Asks True API for the final status of batch documents left in IN_PROGRESS, for every seller."""
+async def recheck_in_progress_cz_documents_async(seller_id: Optional[str] = None) -> Dict[str, Any]:
+    """
+    Asks True API for the final status of batch documents left in IN_PROGRESS,
+    for every seller or only for seller_id (a run scheduled right after a batch submission).
+    """
     from datetime import timedelta
     from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker
     from sqlalchemy.pool import NullPool
@@ -267,14 +270,13 @@ async def recheck_in_progress_cz_documents_async() -> Dict[str, Any]:
     TaskSessionLocal = async_sessionmaker(task_engine, expire_on_commit=False)
     db = TaskSessionLocal()
     try:
-        sellers = (
-            await db.execute(
-                select(Seller).where(
-                    Seller.is_active == True,
-                    Seller.cz_token_encrypted.isnot(None),
-                )
-            )
-        ).scalars().all()
+        stmt = select(Seller).where(
+            Seller.is_active == True,
+            Seller.cz_token_encrypted.isnot(None),
+        )
+        if seller_id:
+            stmt = stmt.where(Seller.id == seller_id)
+        sellers = (await db.execute(stmt)).scalars().all()
 
         alert_since = datetime.now(timezone.utc) - timedelta(hours=RECHECK_ALERT_MAX_AGE_HOURS)
         for seller in sellers:
@@ -324,13 +326,13 @@ async def recheck_in_progress_cz_documents_async() -> Dict[str, Any]:
     bind=True,
     max_retries=0,
 )
-def recheck_in_progress_cz_documents(self=None) -> Dict[str, Any]:
+def recheck_in_progress_cz_documents(self=None, seller_id: Optional[str] = None) -> Dict[str, Any]:
     """
-    Periodic Celery Beat task: records the final GIS MT status of signature batch documents
-    that the submitter left in IN_PROGRESS.
+    Records the final GIS MT status of signature batch documents that the submitter left in IN_PROGRESS.
+    Runs from Celery Beat for every seller, and a few minutes after a batch submission for its seller.
     """
     try:
-        return asyncio.run(recheck_in_progress_cz_documents_async())
+        return asyncio.run(recheck_in_progress_cz_documents_async(seller_id=seller_id))
     except Exception as exc:
         logger.error(f"[CZ Doc Recheck] Fatal error: {exc}")
         return {"status": "error", "error": str(exc)}

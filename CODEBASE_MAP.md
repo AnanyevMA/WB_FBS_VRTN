@@ -1,7 +1,7 @@
 # 🗺️ Карта Архитектуры и Символов Проекта (Codebase Map)
 
 > **Автоматически сгенерированный индекс кодовой базы**  
-> **Дата актуализации**: 2026-12-03 16:12:02 UTC | **Файлов проиндексировано**: 211  
+> **Дата актуализации**: 2026-12-03 16:30:28 UTC | **Файлов проиндексировано**: 212  
 > **Правило для ИИ-Агентов**: Перед открытием файлов используйте этот справочник или `codebase_index.json` для точечной локализации кода и экономии контекстных токенов.
 
 ---
@@ -72,7 +72,7 @@
 | [`app/services/kiz_event_service.py`](file:///D:/PyCharm_Projects/WB FBS/app/services/kiz_event_service.py) | — | `save_events`, `_save_chunk`, `_fill_empty_fields` | KIZ Event Service — WB FBS Manager |
 | [`app/services/kiz_service.py`](file:///D:/PyCharm_Projects/WB FBS/app/services/kiz_service.py) | — | `is_kiz_withdrawn`, `extract_cz_item_info`, `normalize_kiz_light_industry`, `parse_kiz_code`, +еще 5 | Модуль кодовой базы |
 | [`app/services/signature_batch_executor.py`](file:///D:/PyCharm_Projects/WB FBS/app/services/signature_batch_executor.py) | — | `sync_batch_with_cz_data`, `build_batch_signing_payloads` | Signature Batch Executor Service. |
-| [`app/services/signature_batch_submitter.py`](file:///D:/PyCharm_Projects/WB FBS/app/services/signature_batch_submitter.py) | — | `execute_signed_batch_submission` | Signature Batch Submitter Service. |
+| [`app/services/signature_batch_submitter.py`](file:///D:/PyCharm_Projects/WB FBS/app/services/signature_batch_submitter.py) | — | `_submit_signed_documents`, `_schedule_recheck`, `execute_signed_batch_submission` | Signature Batch Submitter Service. |
 | [`app/services/telegram_service.py`](file:///D:/PyCharm_Projects/WB FBS/app/services/telegram_service.py) | `_RedactBotTokenFilter`, `TelegramAPIError`, `TelegramBotClient`, `TelegramService` | `_redact_token`, `_button`, `_keyboard`, `get_telegram_service`, +еще 4 | Telegram Notification Service — отправка Push-уведомлений менеджерам. |
 | [`app/services/time_service.py`](file:///D:/PyCharm_Projects/WB FBS/app/services/time_service.py) | — | `resolve_timezone`, `get_server_time_info`, `get_now_in_timezone`, `get_seller_local_time`, +еще 2 | Time & Timezone Management Service — WB FBS Manager |
 | [`app/services/unified_kiz_batch_service.py`](file:///D:/PyCharm_Projects/WB FBS/app/services/unified_kiz_batch_service.py) | — | `_is_return_row`, `_is_sale_row`, `create_unified_kiz_signature_batch` | Unified KIZ Batch Reconciliation Service. |
@@ -164,6 +164,7 @@
 | [`tests/test_auth.py`](file:///D:/PyCharm_Projects/WB FBS/tests/test_auth.py) | — | `test_password_hashing_and_verification`, `test_jwt_token_generation_and_decode`, `test_admin_bootstrap_and_login_flow`, `test_protected_routes_require_authentication`, +еще 6 | Tests for Authentication, JWT, User Management, and Endpoint Security Protection |
 | [`tests/test_auto_kiz_queue_service.py`](file:///D:/PyCharm_Projects/WB FBS/tests/test_auto_kiz_queue_service.py) | — | `test_sync_wb_orders_status`, `test_collect_candidates_and_deduplication`, `test_process_auto_kiz_queue_flow`, `test_cancelled_fbs_order_resold_fbo_not_picked_as_return` | Tests for Auto KIZ Queue Service (app/services/auto_kiz_queue_service.py) |
 | [`tests/test_batch_sales_report_and_currency.py`](file:///D:/PyCharm_Projects/WB FBS/tests/test_batch_sales_report_and_currency.py) | — | `test_excise_price_rub`, `test_journal_does_not_store_foreign_excise_price`, `test_warehouse_item_does_not_take_foreign_excise_price`, `_candidate`, +еще 8 | Batch 76138a74 (22.11.2026): the WB sales report hit the rate limit, the button still marked 11 withdrawals |
+| [`tests/test_batch_submission_polling.py`](file:///D:/PyCharm_Projects/WB FBS/tests/test_batch_submission_polling.py) | — | `setup_test_db`, `_cis`, `_seller_and_batch`, `_payload`, +еще 7 | Batch submission waits for GIS MT a bounded time for all documents at once, keeps the batch PROCESSING |
 | [`tests/test_bot_archive_upload.py`](file:///D:/PyCharm_Projects/WB FBS/tests/test_bot_archive_upload.py) | — | `_create_mock_wb_archive_bytes`, `test_bot_archive_excel_parsing_and_batch_creation`, `test_bot_ignores_non_excel_files_in_groups`, `test_bot_warns_non_excel_files_in_private_chat`, +еще 2 | Unit Tests for Telegram Bot Document Upload Handler (Archive XLSX Processing) |
 | [`tests/test_challenger_r1_adversarial.py`](file:///D:/PyCharm_Projects/WB FBS/tests/test_challenger_r1_adversarial.py) | — | `clean_digest_and_poller_state`, `_get_auth_headers`, `test_patch_empty_and_whitespace_tokens_preserves_originals`, `test_patch_schedule_normalization_and_validation`, +еще 4 | Adversarial Stress Test Suite for Objective R1 (Challenger 1). |
 | [`tests/test_challenger_r2_adversarial.py`](file:///D:/PyCharm_Projects/WB FBS/tests/test_challenger_r2_adversarial.py) | — | `_ensure_aiogram_mock`, `setup_db`, `test_kiz_required_clothing_categories_with_empty_meta`, `test_kiz_required_perfume_cosmetics_with_empty_meta`, +еще 15 | Challenger 2 Adversarial Verification Test Harness for Objective R2. |

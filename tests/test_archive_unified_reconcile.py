@@ -127,8 +127,11 @@ async def test_signature_batch_submitter_syncs_status_and_handles_error_14():
         mock_cz_client = AsyncMock()
         mock_cz_client.submit_signed_document = AsyncMock(return_value="doc-err-14")
         from app.services.cz_client import CZDocumentError
-        mock_cz_client.wait_for_document = AsyncMock(
-            side_effect=CZDocumentError("14: Недопустимый статус кода идентификации 0104630199251844215a&hTOsiaepo1.")
+        mock_cz_client.wait_for_documents = AsyncMock(
+            side_effect=lambda ids, **kw: {
+                d: CZDocumentError("14: Недопустимый статус кода идентификации 0104630199251844215a&hTOsiaepo1.")
+                for d in ids
+            }
         )
 
         with patch("app.services.signature_batch_submitter.CZClient", return_value=mock_cz_client):

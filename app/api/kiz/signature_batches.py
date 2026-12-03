@@ -2,6 +2,7 @@
 FastAPI KIZ Signature Batches Queue Endpoints — WB FBS Manager
 """
 import logging
+from datetime import datetime, timedelta, timezone
 from typing import Optional, Dict, Any
 from fastapi import APIRouter, Depends, HTTPException, Body
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -20,6 +21,35 @@ from app.services.unified_kiz_batch_service import create_unified_kiz_signature_
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
+
+# A submission that crashed leaves the batch PROCESSING: allow signing it again after this
+PROCESSING_STALE_AFTER = timedelta(minutes=10)
+
+
+def ensure_batch_not_processing(batch: KizSignatureBatch) -> None:
+    """Refuses to prepare or submit a batch while its documents are being sent to GIS MT."""
+    if batch.status != BatchStatus.PROCESSING:
+        return
+    updated_at = batch.updated_at
+    if updated_at is not None and updated_at.tzinfo is None:
+        updated_at = updated_at.replace(tzinfo=timezone.utc)
+    if updated_at is None or datetime.now(timezone.utc) - updated_at < PROCESSING_STALE_AFTER:
+        raise HTTPException(
+            status_code=409,
+            detail="Пакет уже отправляется в ГИС МТ. Дождитесь окончания отправки (до минуты) и обновите страницу.",
+        )
+
+
+def batch_has_items_to_sign(batch: KizSignatureBatch) -> bool:
+    """True while the batch still has a withdrawal or a return that was not sent to GIS MT."""
+    data = batch.data_payload or {}
+    for w in data.get("withdrawals") or []:
+        if w.get("needs_withdrawal") is not False and w.get("is_already_withdrawn") is not True and w.get("is_seller_owner") is not False:
+            return True
+    for r in data.get("returns") or []:
+        if r.get("kiz_code") and r.get("needs_cz_return") is not False and r.get("is_already_in_circulation") is not True and r.get("is_seller_owner") is not False:
+            return True
+    return False
 
 
 @router.get("/kiz/signature-batches")
@@ -61,6 +91,7 @@ async def list_signature_batches(
             "signed_at": b.signed_at.isoformat() if b.signed_at else None,
             "signed_by": b.signed_by,
             "created_at": b.created_at.isoformat() if b.created_at else None,
+            "has_items_to_sign": batch_has_items_to_sign(b),
         }
         for b in batches
     ]
@@ -94,6 +125,7 @@ async def get_signature_batch(
         "signed_at": batch.signed_at.isoformat() if batch.signed_at else None,
         "signed_by": batch.signed_by,
         "created_at": batch.created_at.isoformat() if batch.created_at else None,
+        "has_items_to_sign": batch_has_items_to_sign(batch),
     }
 
 
@@ -136,6 +168,7 @@ async def prepare_batch_documents_for_signing(
     if not batch or str(batch.seller_id) != str(seller_id):
         raise HTTPException(status_code=404, detail="Пакет не найден")
 
+    ensure_batch_not_processing(batch)
     selected_kiz_list = payload.get("selected_kiz_codes") if payload else None
     return build_batch_signing_payloads(seller=seller, batch=batch, selected_kiz_list=selected_kiz_list)
 
@@ -158,6 +191,7 @@ async def submit_signed_batch(
     if not batch or str(batch.seller_id) != str(seller_id):
         raise HTTPException(status_code=404, detail="Пакет не найден")
 
+    ensure_batch_not_processing(batch)
     if payload.get("sign_mode") == "server" and not can_sign_on_server(seller):
         raise HTTPException(status_code=400, detail="Серверная подпись отключена. Подпишите пакет в браузере.")
 

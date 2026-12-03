@@ -1,9 +1,9 @@
 {
   "version": "1.0.0",
   "system": "WB FBS Manager Codebase Symbol Index",
-  "updated_at": "2026-12-03T16:12:02.327072+00:00",
+  "updated_at": "2026-12-03T16:30:28.181906+00:00",
   "description": "Two-tier AST-generated code index. Agents query this index to pinpoint exact functions/classes before reading full files.",
-  "total_files": 211,
+  "total_files": 212,
   "files": [
     {
       "file": "alembic/env.py",
@@ -911,7 +911,7 @@
     {
       "file": "app/agents/cz_token_refresher.py",
       "layer": "agents",
-      "hash": "d4ad406caf8c",
+      "hash": "fe9d4325612d",
       "docstring": "Chestny Znak Token Refresher Agent — WB FBS Manager",
       "classes": [],
       "functions": [
@@ -973,20 +973,23 @@
         {
           "name": "recheck_in_progress_cz_documents_async",
           "is_async": true,
-          "args": [],
+          "args": [
+            "seller_id"
+          ],
           "decorators": [],
-          "docstring": "Asks True API for the final status of batch documents left in IN_PROGRESS, for every seller."
+          "docstring": "Asks True API for the final status of batch documents left in IN_PROGRESS,"
         },
         {
           "name": "recheck_in_progress_cz_documents",
           "is_async": false,
           "args": [
-            "self"
+            "self",
+            "seller_id"
           ],
           "decorators": [
             "celery_app.task()"
           ],
-          "docstring": "Periodic Celery Beat task: records the final GIS MT status of signature batch documents"
+          "docstring": "Records the final GIS MT status of signature batch documents that the submitter left in IN_PROGRESS."
         }
       ],
       "endpoints": [],
@@ -1004,7 +1007,7 @@
         {
           "name": "app.agents.cz_token_refresher.recheck_in_progress_cz_documents",
           "function": "recheck_in_progress_cz_documents",
-          "docstring": "Periodic Celery Beat task: records the final GIS MT status of signature batch documents"
+          "docstring": "Records the final GIS MT status of signature batch documents that the submitter left in IN_PROGRESS."
         }
       ],
       "db_tables": [],
@@ -2936,10 +2939,28 @@
     {
       "file": "app/api/kiz/signature_batches.py",
       "layer": "api",
-      "hash": "1b6e6bb1c6b3",
+      "hash": "7c5ba2dc225b",
       "docstring": "FastAPI KIZ Signature Batches Queue Endpoints — WB FBS Manager",
       "classes": [],
       "functions": [
+        {
+          "name": "ensure_batch_not_processing",
+          "is_async": false,
+          "args": [
+            "batch"
+          ],
+          "decorators": [],
+          "docstring": "Refuses to prepare or submit a batch while its documents are being sent to GIS MT."
+        },
+        {
+          "name": "batch_has_items_to_sign",
+          "is_async": false,
+          "args": [
+            "batch"
+          ],
+          "decorators": [],
+          "docstring": "True while the batch still has a withdrawal or a return that was not sent to GIS MT."
+        },
         {
           "name": "list_signature_batches",
           "is_async": true,
@@ -3087,6 +3108,7 @@
         "app.services.crypto_service",
         "app.services.signature_batch_executor",
         "app.services.unified_kiz_batch_service",
+        "datetime",
         "fastapi",
         "logging",
         "sqlalchemy",
@@ -6230,7 +6252,7 @@
     {
       "file": "app/services/cz_client.py",
       "layer": "services",
-      "hash": "9405c65fa899",
+      "hash": "275d5bc4b21e",
       "docstring": "True API & СУЗ 5.0 Client — интеграция с ГИС МТ / СУЗ-Облако 3.0.38 (Честный Знак)",
       "classes": [
         {
@@ -6287,6 +6309,8 @@
             "get_document_status",
             "extract_document_error_text",
             "wait_for_document",
+            "_document_rejection",
+            "wait_for_documents",
             "withdraw_from_circulation",
             "build_withdrawal_payload",
             "build_return_payload",
@@ -6336,7 +6360,7 @@
     {
       "file": "app/services/cz_document_recheck.py",
       "layer": "services",
-      "hash": "1ef65c36f204",
+      "hash": "0b10f4246293",
       "docstring": "Recheck of signature batch documents left in IN_PROGRESS.",
       "classes": [],
       "functions": [
@@ -6995,10 +7019,30 @@
     {
       "file": "app/services/signature_batch_submitter.py",
       "layer": "services",
-      "hash": "711722e4863f",
+      "hash": "ad915c998f4f",
       "docstring": "Signature Batch Submitter Service.",
       "classes": [],
       "functions": [
+        {
+          "name": "_submit_signed_documents",
+          "is_async": true,
+          "args": [
+            "client",
+            "signed_docs",
+            "results"
+          ],
+          "decorators": [],
+          "docstring": "Sends every signed document to GIS MT and returns (submitted, failed_count),"
+        },
+        {
+          "name": "_schedule_recheck",
+          "is_async": false,
+          "args": [
+            "seller_id"
+          ],
+          "decorators": [],
+          "docstring": ""
+        },
         {
           "name": "execute_signed_batch_submission",
           "is_async": true,
@@ -7017,6 +7061,7 @@
       "db_tables": [],
       "imports": [
         "app.agents.cz_return",
+        "app.agents.cz_token_refresher",
         "app.agents.cz_withdrawal",
         "app.models.kiz",
         "app.models.order",
@@ -9758,7 +9803,7 @@
     {
       "file": "tests/test_archive_unified_reconcile.py",
       "layer": "tests",
-      "hash": "8433a7a90c53",
+      "hash": "f83ef1bff799",
       "docstring": "Tests for Archive Orders Status Synchronization, Unified Reconciliation Preservation,",
       "classes": [],
       "functions": [
@@ -10119,6 +10164,126 @@
         "datetime",
         "httpx",
         "pytest"
+      ]
+    },
+    {
+      "file": "tests/test_batch_submission_polling.py",
+      "layer": "tests",
+      "hash": "e8a3d3a384e6",
+      "docstring": "Batch submission waits for GIS MT a bounded time for all documents at once, keeps the batch PROCESSING",
+      "classes": [],
+      "functions": [
+        {
+          "name": "setup_test_db",
+          "is_async": true,
+          "args": [],
+          "decorators": [
+            "pytest.fixture()"
+          ],
+          "docstring": ""
+        },
+        {
+          "name": "_cis",
+          "is_async": false,
+          "args": [],
+          "decorators": [],
+          "docstring": ""
+        },
+        {
+          "name": "_seller_and_batch",
+          "is_async": true,
+          "args": [
+            "db",
+            "codes"
+          ],
+          "decorators": [],
+          "docstring": ""
+        },
+        {
+          "name": "_payload",
+          "is_async": false,
+          "args": [
+            "codes"
+          ],
+          "decorators": [],
+          "docstring": ""
+        },
+        {
+          "name": "test_wait_for_documents_polls_all_documents_within_the_time_limit",
+          "is_async": true,
+          "args": [],
+          "decorators": [
+            "pytest.mark.asyncio"
+          ],
+          "docstring": ""
+        },
+        {
+          "name": "test_wait_for_documents_keeps_results_when_token_expires",
+          "is_async": true,
+          "args": [],
+          "decorators": [
+            "pytest.mark.asyncio"
+          ],
+          "docstring": ""
+        },
+        {
+          "name": "test_documents_without_final_status_stay_in_progress_and_get_rechecked",
+          "is_async": true,
+          "args": [],
+          "decorators": [
+            "pytest.mark.asyncio"
+          ],
+          "docstring": ""
+        },
+        {
+          "name": "test_token_expiring_after_a_sent_document_does_not_resend_the_batch",
+          "is_async": true,
+          "args": [],
+          "decorators": [
+            "pytest.mark.asyncio"
+          ],
+          "docstring": ""
+        },
+        {
+          "name": "test_token_expired_before_sending_restores_the_batch_status",
+          "is_async": true,
+          "args": [],
+          "decorators": [
+            "pytest.mark.asyncio"
+          ],
+          "docstring": ""
+        },
+        {
+          "name": "test_processing_batch_cannot_be_signed_again_until_stale",
+          "is_async": false,
+          "args": [],
+          "decorators": [],
+          "docstring": ""
+        },
+        {
+          "name": "test_batch_has_items_to_sign",
+          "is_async": false,
+          "args": [],
+          "decorators": [],
+          "docstring": ""
+        }
+      ],
+      "endpoints": [],
+      "celery_tasks": [],
+      "db_tables": [],
+      "imports": [
+        "app.api.kiz.signature_batches",
+        "app.database",
+        "app.models.kiz",
+        "app.models.seller",
+        "app.services.cz_client",
+        "app.services.encryption",
+        "app.services.signature_batch_submitter",
+        "datetime",
+        "fastapi",
+        "pytest",
+        "unittest.mock",
+        "uuid"
       ]
     },
     {
@@ -11281,7 +11446,7 @@
     {
       "file": "tests/test_e2e_item_returns_lifecycle.py",
       "layer": "tests",
-      "hash": "e513552181ae",
+      "hash": "a6d693e9f85b",
       "docstring": "Tier 3 & Tier 4 Tests: End-to-End Item Returns Lifecycle & Cross-Feature Integration.",
       "classes": [],
       "functions": [
@@ -13659,7 +13824,7 @@
     {
       "file": "tests/test_kiz_signature_batches.py",
       "layer": "tests",
-      "hash": "f1daa6def84b",
+      "hash": "ea6143042416",
       "docstring": "Integration & Unit Tests for KIZ Signature Batches and Dashboard Signing Queue",
       "classes": [],
       "functions": [
@@ -14687,7 +14852,7 @@
     {
       "file": "tests/test_resold_kiz_cancelled_order.py",
       "layer": "tests",
-      "hash": "594ed1be0c86",
+      "hash": "5fe4af935bbc",
       "docstring": "A cancelled FBS order returns its KIZ to stock, and the same code can then be sold again in another order.",
       "classes": [],
       "functions": [
@@ -18246,7 +18411,7 @@
     {
       "file": "frontend/index.html",
       "layer": "frontend",
-      "hash": "e88b70dcf899",
+      "hash": "5e5058c48f2d",
       "docstring": "Single Page Application Dashboard (HTML/CSS/JS)",
       "classes": [],
       "functions": [],

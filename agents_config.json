@@ -537,6 +537,7 @@
         "allowed_read_paths": [
           "app/agents/cz_token_refresher.py",
           "app/services/cz_client.py",
+          "app/services/cz_document_recheck.py",
           "app/services/crypto_service.py"
         ],
         "allowed_write_paths": [
@@ -549,7 +550,9 @@
         ],
         "database_table_permissions": {
           "sellers": "SELECT_UPDATE",
-          "audit_logs": "INSERT"
+          "audit_logs": "INSERT",
+          "kiz_signature_batches": "SELECT_UPDATE",
+          "orders": "SELECT_UPDATE"
         },
         "external_api_access": [
           "GIS_MT_TRUE_API"

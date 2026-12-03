@@ -800,17 +800,19 @@ class CZClient:
         max_attempts: int = 20,
         interval_seconds: float = 2.0,
         pg: str = "lp",
+        not_found_attempts: int = 3,
     ) -> dict:
         """
         Асинхронный опрос статуса документа в True API через GET /api/v4/true-api/doc/{doc_id}/info
         до получения терминального статуса с интервалом и таймаутом.
+        Первые not_found_attempts ответов 404 считаются задержкой регистрации документа.
         """
         for attempt in range(max_attempts):
             try:
                 status_data = await self.get_document_status(doc_id, pg=pg)
             except CZAPIError as api_err:
-                # Grace period для задержки репликации шлюза (до 3 попыток при 404)
-                if api_err.status_code == 404 and attempt < 3:
+                # Grace period для задержки репликации шлюза
+                if api_err.status_code == 404 and attempt < not_found_attempts:
                     logger.debug(
                         f"Документ {doc_id} еще не зарегистрирован в True API (попытка {attempt + 1}), "
                         f"повтор через {interval_seconds}с..."

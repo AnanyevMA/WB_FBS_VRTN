@@ -21,6 +21,12 @@ BEAT_SCHEDULE = {
         "schedule": 1800.0,  # every 30 minutes
         "options": {"queue": "cz_operations"},
     },
+    # Final GIS MT status of batch documents the submitter left in IN_PROGRESS
+    "recheck-in-progress-cz-documents": {
+        "task": "app.agents.cz_token_refresher.recheck_in_progress_cz_documents",
+        "schedule": crontab(minute="5,35"),
+        "options": {"queue": "cz_operations"},
+    },
     "sync-archive-api-daily": {
         "task": "app.agents.archive_processor.sync_all_sellers_archive_api_orders",
         "schedule": crontab(hour=3, minute=0),  # daily at 03:00 Moscow time (3 months window)

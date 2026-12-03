@@ -43,6 +43,9 @@ async def execute_signed_batch_submission(
     results = []
 
     if sign_mode == "client_cades":
+        # Сначала отправляем все документы, потом ждем результатов: ГИС МТ отвечает 404 на документ,
+        # который еще не зарегистрирован, и пока отправляются остальные, первые успевают появиться
+        submitted = []
         for item in signed_docs:
             doc_type = item.get("type", "LK_RECEIPT")
             doc_b64 = item.get("document_base64")
@@ -73,13 +76,17 @@ async def execute_signed_batch_submission(
                 results.append({"kiz_code": kiz_code, "order_id": order_id, "error": str(e), "status": "FAILED"})
                 logger.error(f"Error submitting batch signed doc for {kiz_code}: {e}")
                 continue
+            submitted.append((kiz_code, order_id, action, doc_id))
 
+        for kiz_code, order_id, action, doc_id in submitted:
             is_confirmed = False
             doc_status = "SUBMITTED"
             error_reason: Optional[str] = None
 
             try:
-                status_data = await client.wait_for_document(doc_id, max_attempts=12, interval_seconds=1.5)
+                status_data = await client.wait_for_document(
+                    doc_id, max_attempts=12, interval_seconds=1.5, not_found_attempts=8
+                )
                 doc_status = str(status_data.get("status") or "CHECKED_OK")
                 is_confirmed = True
             except CZDocumentError as doc_err:

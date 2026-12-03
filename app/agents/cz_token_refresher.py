@@ -250,3 +250,88 @@ def sync_active_orders_cz_status(self=None) -> Dict[str, Any]:
         logger.error(f"[CZ Background Sync] Fatal error in sync_active_orders_cz_status: {exc}")
         return {"status": "error", "error": str(exc)}
 
+
+# A rejection found later than this after signing is old news and is not sent to Telegram
+RECHECK_ALERT_MAX_AGE_HOURS = 72
+
+
+async def recheck_in_progress_cz_documents_async() -> Dict[str, Any]:
+    """Asks True API for the final status of batch documents left in IN_PROGRESS, for every seller."""
+    from datetime import timedelta
+    from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker
+    from sqlalchemy.pool import NullPool
+    from app.services.cz_document_recheck import recheck_in_progress_documents
+
+    summary: Dict[str, Any] = {"status": "success", "sellers": {}, "errors": []}
+    task_engine = create_async_engine(settings.database_url, poolclass=NullPool)
+    TaskSessionLocal = async_sessionmaker(task_engine, expire_on_commit=False)
+    db = TaskSessionLocal()
+    try:
+        sellers = (
+            await db.execute(
+                select(Seller).where(
+                    Seller.is_active == True,
+                    Seller.cz_token_encrypted.isnot(None),
+                )
+            )
+        ).scalars().all()
+
+        alert_since = datetime.now(timezone.utc) - timedelta(hours=RECHECK_ALERT_MAX_AGE_HOURS)
+        for seller in sellers:
+            try:
+                result = await recheck_in_progress_documents(db=db, seller=seller)
+            except Exception as exc:
+                await db.rollback()
+                summary["errors"].append(f"Seller {seller.id}: {exc}")
+                logger.error(f"[CZ Doc Recheck] Error for seller {seller.id}: {exc}")
+                continue
+
+            rejected = result.pop("rejected_documents", [])
+            summary["sellers"][str(seller.id)] = result
+            if result.get("checked"):
+                logger.info(f"[CZ Doc Recheck] Seller {seller.name or seller.id}: {result}")
+
+            fresh = [
+                r for r in rejected
+                if r.get("signed_at") and r["signed_at"].replace(tzinfo=r["signed_at"].tzinfo or timezone.utc) >= alert_since
+            ]
+            if fresh and seller.telegram_bot_token_encrypted and seller.telegram_chat_ids:
+                from app.agents.notifier import send_alert
+                lines = [
+                    f"• КИЗ …{str(r.get('kiz_code') or '')[-6:]}"
+                    + (f", заказ {r['order_id']}" if r.get("order_id") else "")
+                    + f": {str(r.get('error') or '')[:200]}"
+                    for r in fresh[:10]
+                ]
+                send_alert.delay(
+                    seller_id=str(seller.id),
+                    agent="cz_document_recheck",
+                    message=(
+                        f"ГИС МТ отклонил {len(fresh)} док. из подписанных пакетов. "
+                        "Проверьте пакеты и пересоберите сверку:\n" + "\n".join(lines)
+                    ),
+                )
+    finally:
+        await db.close()
+        await task_engine.dispose()
+
+    return summary
+
+
+@celery_app.task(
+    name="app.agents.cz_token_refresher.recheck_in_progress_cz_documents",
+    queue="cz_operations",
+    bind=True,
+    max_retries=0,
+)
+def recheck_in_progress_cz_documents(self=None) -> Dict[str, Any]:
+    """
+    Periodic Celery Beat task: records the final GIS MT status of signature batch documents
+    that the submitter left in IN_PROGRESS.
+    """
+    try:
+        return asyncio.run(recheck_in_progress_cz_documents_async())
+    except Exception as exc:
+        logger.error(f"[CZ Doc Recheck] Fatal error: {exc}")
+        return {"status": "error", "error": str(exc)}
+

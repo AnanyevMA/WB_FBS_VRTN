@@ -1,9 +1,9 @@
 {
   "version": "1.0.0",
   "system": "WB FBS Manager Codebase Symbol Index",
-  "updated_at": "2026-11-26T14:39:44.586400+00:00",
+  "updated_at": "2026-12-03T15:57:48.616319+00:00",
   "description": "Two-tier AST-generated code index. Agents query this index to pinpoint exact functions/classes before reading full files.",
-  "total_files": 209,
+  "total_files": 211,
   "files": [
     {
       "file": "alembic/env.py",
@@ -911,7 +911,7 @@
     {
       "file": "app/agents/cz_token_refresher.py",
       "layer": "agents",
-      "hash": "1124c410bc51",
+      "hash": "d4ad406caf8c",
       "docstring": "Chestny Znak Token Refresher Agent — WB FBS Manager",
       "classes": [],
       "functions": [
@@ -969,6 +969,24 @@
             "celery_app.task()"
           ],
           "docstring": "Периодическая задача Celery Beat (каждые 30 минут):"
+        },
+        {
+          "name": "recheck_in_progress_cz_documents_async",
+          "is_async": true,
+          "args": [],
+          "decorators": [],
+          "docstring": "Asks True API for the final status of batch documents left in IN_PROGRESS, for every seller."
+        },
+        {
+          "name": "recheck_in_progress_cz_documents",
+          "is_async": false,
+          "args": [
+            "self"
+          ],
+          "decorators": [
+            "celery_app.task()"
+          ],
+          "docstring": "Periodic Celery Beat task: records the final GIS MT status of signature batch documents"
         }
       ],
       "endpoints": [],
@@ -982,6 +1000,11 @@
           "name": "app.agents.cz_token_refresher.sync_active_orders_cz_status",
           "function": "sync_active_orders_cz_status",
           "docstring": "Периодическая задача Celery Beat (каждые 30 минут):"
+        },
+        {
+          "name": "app.agents.cz_token_refresher.recheck_in_progress_cz_documents",
+          "function": "recheck_in_progress_cz_documents",
+          "docstring": "Periodic Celery Beat task: records the final GIS MT status of signature batch documents"
         }
       ],
       "db_tables": [],
@@ -995,6 +1018,7 @@
         "app.models.seller",
         "app.services.crypto_service",
         "app.services.cz_client",
+        "app.services.cz_document_recheck",
         "app.services.encryption",
         "app.services.kiz_service",
         "asyncio",
@@ -4385,7 +4409,7 @@
     {
       "file": "app/celery_schedule.py",
       "layer": "core",
-      "hash": "12ea6f2aee3f",
+      "hash": "5441dbb7b159",
       "docstring": "Celery Beat Schedule — WB FBS Manager",
       "classes": [],
       "functions": [],
@@ -6206,7 +6230,7 @@
     {
       "file": "app/services/cz_client.py",
       "layer": "services",
-      "hash": "10c356544a9d",
+      "hash": "9405c65fa899",
       "docstring": "True API & СУЗ 5.0 Client — интеграция с ГИС МТ / СУЗ-Облако 3.0.38 (Честный Знак)",
       "classes": [
         {
@@ -6307,6 +6331,79 @@
         "tenacity",
         "typing",
         "uuid"
+      ]
+    },
+    {
+      "file": "app/services/cz_document_recheck.py",
+      "layer": "services",
+      "hash": "1ef65c36f204",
+      "docstring": "Recheck of signature batch documents left in IN_PROGRESS.",
+      "classes": [],
+      "functions": [
+        {
+          "name": "_batch_status",
+          "is_async": false,
+          "args": [
+            "results"
+          ],
+          "decorators": [],
+          "docstring": ""
+        },
+        {
+          "name": "_update_order",
+          "is_async": true,
+          "args": [
+            "db",
+            "seller",
+            "result",
+            "doc_status",
+            "error",
+            "now"
+          ],
+          "decorators": [],
+          "docstring": "Records the document result on the order, if the order still waits for this very document."
+        },
+        {
+          "name": "_recheck_with_client",
+          "is_async": true,
+          "args": [
+            "db",
+            "seller",
+            "client",
+            "max_documents"
+          ],
+          "decorators": [],
+          "docstring": ""
+        },
+        {
+          "name": "recheck_in_progress_documents",
+          "is_async": true,
+          "args": [
+            "db",
+            "seller",
+            "client",
+            "max_documents"
+          ],
+          "decorators": [],
+          "docstring": "Asks True API for the final status of the seller's batch documents left in IN_PROGRESS."
+        }
+      ],
+      "endpoints": [],
+      "celery_tasks": [],
+      "db_tables": [],
+      "imports": [
+        "app.models.kiz",
+        "app.models.order",
+        "app.models.seller",
+        "app.services.cz_client",
+        "app.services.encryption",
+        "copy",
+        "datetime",
+        "logging",
+        "sqlalchemy",
+        "sqlalchemy.ext.asyncio",
+        "sqlalchemy.orm.attributes",
+        "typing"
       ]
     },
     {
@@ -6898,7 +6995,7 @@
     {
       "file": "app/services/signature_batch_submitter.py",
       "layer": "services",
-      "hash": "1b7c9420d22e",
+      "hash": "711722e4863f",
       "docstring": "Signature Batch Submitter Service.",
       "classes": [],
       "functions": [
@@ -10979,6 +11076,95 @@
         "httpx",
         "pytest",
         "unittest.mock"
+      ]
+    },
+    {
+      "file": "tests/test_cz_document_recheck.py",
+      "layer": "tests",
+      "hash": "8ec33e70ab5f",
+      "docstring": "Tests for the recheck of signature batch documents left in IN_PROGRESS",
+      "classes": [],
+      "functions": [
+        {
+          "name": "setup_test_db",
+          "is_async": true,
+          "args": [],
+          "decorators": [
+            "pytest.fixture()"
+          ],
+          "docstring": ""
+        },
+        {
+          "name": "_seed",
+          "is_async": true,
+          "args": [
+            "db",
+            "order_doc_status"
+          ],
+          "decorators": [],
+          "docstring": ""
+        },
+        {
+          "name": "_doc_info",
+          "is_async": false,
+          "args": [
+            "doc_id"
+          ],
+          "decorators": [],
+          "docstring": ""
+        },
+        {
+          "name": "test_recheck_records_final_document_statuses",
+          "is_async": true,
+          "args": [],
+          "decorators": [
+            "pytest.mark.asyncio"
+          ],
+          "docstring": ""
+        },
+        {
+          "name": "test_recheck_does_not_touch_order_that_moved_on",
+          "is_async": true,
+          "args": [],
+          "decorators": [
+            "pytest.mark.asyncio"
+          ],
+          "docstring": ""
+        },
+        {
+          "name": "test_recheck_keeps_results_checked_before_token_expired",
+          "is_async": true,
+          "args": [],
+          "decorators": [
+            "pytest.mark.asyncio"
+          ],
+          "docstring": ""
+        },
+        {
+          "name": "test_wait_for_document_tolerates_more_not_found_answers",
+          "is_async": true,
+          "args": [],
+          "decorators": [
+            "pytest.mark.asyncio"
+          ],
+          "docstring": ""
+        }
+      ],
+      "endpoints": [],
+      "celery_tasks": [],
+      "db_tables": [],
+      "imports": [
+        "app.database",
+        "app.models.kiz",
+        "app.models.order",
+        "app.models.seller",
+        "app.services.auth_service",
+        "app.services.cz_client",
+        "app.services.cz_document_recheck",
+        "datetime",
+        "pytest",
+        "unittest.mock",
+        "uuid"
       ]
     },
     {

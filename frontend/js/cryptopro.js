@@ -80,6 +80,7 @@ async function checkPluginLoaded() {
             return false;
         }
     } catch (err) {
+        console.warn("CryptoPro:", err && err.message ? err.message : err);
         isCryptoProAvailable = false;
         updatePluginBadges('error', '❌ Ошибка плагина');
         return false;
@@ -87,76 +88,173 @@ async function checkPluginLoaded() {
 }
 
 /**
- * Load certificates from CryptoPro store (CurrentUser\My)
+ * Human-readable text of a CryptoPro plugin error (with its hex code when the plugin gives one)
+ */
+function cadesErrorText(e) {
+    try {
+        if (window.cadesplugin && typeof window.cadesplugin.getLastError === 'function') {
+            const text = window.cadesplugin.getLastError(e);
+            if (text) return String(text);
+        }
+    } catch (_) {}
+    return (e && e.message) ? e.message : String(e);
+}
+
+// Personal store first, then certificates read straight from the key containers on connected tokens
+// (a token certificate that was never installed into "Личные" is only visible there)
+const CADES_STORE_KINDS = ['my', 'container'];
+const CADES_STORE_LABELS = { my: 'хранилище «Личные»', container: 'контейнеры на токенах' };
+
+async function openCadesStore(kind) {
+    const p = window.cadesplugin;
+    const oStore = await p.CreateObjectAsync("CAdESCOM.Store");
+    if (kind === 'container') {
+        await oStore.Open(p.CADESCOM_CONTAINER_STORE !== undefined ? p.CADESCOM_CONTAINER_STORE : 100);
+    } else {
+        await oStore.Open(
+            p.CAPICOM_CURRENT_USER_STORE !== undefined ? p.CAPICOM_CURRENT_USER_STORE : 2,
+            p.CAPICOM_MY_STORE !== undefined ? p.CAPICOM_MY_STORE : "My",
+            p.CAPICOM_STORE_OPEN_MAXIMUM_ALLOWED !== undefined ? p.CAPICOM_STORE_OPEN_MAXIMUM_ALLOWED : 2
+        );
+    }
+    return oStore;
+}
+
+async function closeCadesStore(oStore) {
+    if (!oStore) return;
+    try { await oStore.Close(); } catch (_) {}
+}
+
+/**
+ * Find a certificate by SHA1 thumbprint in the personal store or on connected tokens.
+ * Returns { cert, store }: the caller closes the store with closeCadesStore() after signing.
+ */
+async function findCadesCertificate(thumbprint) {
+    const p = window.cadesplugin;
+    if (!p) throw new Error("Плагин КриптоПро недоступен для создания подписи");
+    await p;
+    const errors = [];
+    for (const kind of CADES_STORE_KINDS) {
+        let oStore = null;
+        try {
+            oStore = await openCadesStore(kind);
+            const certs = await oStore.Certificates;
+            const found = await certs.Find(p.CAPICOM_CERTIFICATE_FIND_SHA1_HASH, thumbprint);
+            if ((await found.Count) > 0) {
+                return { cert: await found.Item(1), store: oStore };
+            }
+        } catch (e) {
+            errors.push(`${CADES_STORE_LABELS[kind]}: ${cadesErrorText(e)}`);
+        }
+        await closeCadesStore(oStore);
+    }
+    const details = errors.length ? ` (${errors.join('; ')})` : '';
+    throw new Error(`Сертификат с отпечатком ${thumbprint} не найден ни в хранилище «Личные», ни на подключённых токенах${details}`);
+}
+
+/**
+ * Attached CAdES-BES signature (used for the GIS MT auth challenge)
+ */
+async function signAttachedWithCades(thumbprint, content) {
+    const { cert, store } = await findCadesCertificate(thumbprint);
+    try {
+        const oSigner = await window.cadesplugin.CreateObjectAsync("CAdESCOM.CPSigner");
+        await oSigner.propset_Certificate(cert);
+
+        const oSignedData = await window.cadesplugin.CreateObjectAsync("CAdESCOM.CadesSignedData");
+        await oSignedData.propset_Content(content);
+
+        return await oSignedData.SignCades(oSigner, window.cadesplugin.CADESCOM_CADES_BES, false);
+    } finally {
+        await closeCadesStore(store);
+    }
+}
+
+async function readCadesCertInfo(cert) {
+    let subjectName = "";
+    let validTo = "";
+    let validFrom = "";
+    let thumbprint = "";
+
+    try { subjectName = await cert.SubjectName; } catch (e) {}
+    if (!subjectName) { try { subjectName = await cert.get_SubjectName(); } catch (e) {} }
+
+    try { validTo = await cert.ValidToDate; } catch (e) {}
+    if (!validTo) { try { validTo = await cert.get_ValidToDate(); } catch (e) {} }
+
+    try { validFrom = await cert.ValidFromDate; } catch (e) {}
+    if (!validFrom) { try { validFrom = await cert.get_ValidFromDate(); } catch (e) {} }
+
+    try { thumbprint = await cert.Thumbprint; } catch (e) {}
+    if (!thumbprint) { try { thumbprint = await cert.get_Thumbprint(); } catch (e) {} }
+
+    if (!thumbprint) return null;
+    subjectName = subjectName || "";
+
+    let cn = subjectName;
+    const cnMatch = subjectName.match(/CN=([^,]+)/);
+    if (cnMatch) cn = cnMatch[1];
+    let inn = '';
+    const innMatch = subjectName.match(/ИНН=([^,]+)/) || subjectName.match(/ИНН ЮЛ=([^,]+)/) || subjectName.match(/INN=([^,]+)/);
+    if (innMatch) inn = innMatch[1];
+
+    return {
+        thumbprint: String(thumbprint).toUpperCase(),
+        subject: cn || 'Сертификат УКЭП',
+        inn: inn,
+        validTo: validTo,
+        validFrom: validFrom,
+        rawSubject: subjectName,
+        isExpired: validTo ? (new Date(validTo).getTime() < Date.now()) : false
+    };
+}
+
+/**
+ * Load certificates from the personal store (CurrentUser\My) and from key containers on connected tokens.
+ * Throws when the plugin is missing or not responding, or when no store could be read,
+ * so the UI shows the real cause instead of an empty store.
  */
 async function loadCryptoProCerts() {
-    const results = [];
-
     if (!window.cadesplugin) {
-        console.warn("window.cadesplugin is not defined");
-        return results;
+        cryptoProCerts = [];
+        throw new Error("Плагин КриптоПро ЭЦП Browser plug-in не найден в браузере. Проверьте, что расширение установлено и включено.");
     }
 
     try {
         await window.cadesplugin;
-
-        const CURRENT_USER = (window.cadesplugin.CAPICOM_CURRENT_USER_STORE !== undefined) ? window.cadesplugin.CAPICOM_CURRENT_USER_STORE : 2;
-        const MY_STORE = (window.cadesplugin.CAPICOM_MY_STORE !== undefined) ? window.cadesplugin.CAPICOM_MY_STORE : "My";
-        const STORE_OPEN_MAX = (window.cadesplugin.CAPICOM_STORE_OPEN_MAXIMUM_ALLOWED !== undefined) ? window.cadesplugin.CAPICOM_STORE_OPEN_MAXIMUM_ALLOWED : 2;
-
-        const oStore = await window.cadesplugin.CreateObjectAsync("CAdESCOM.Store");
-        await oStore.Open(CURRENT_USER, MY_STORE, STORE_OPEN_MAX);
-        const certs = await oStore.Certificates;
-        const count = await certs.Count;
-
-        for (let i = 1; i <= count; i++) {
-            try {
-                const cert = await certs.Item(i);
-                let subjectName = "";
-                let validTo = "";
-                let validFrom = "";
-                let thumbprint = "";
-
-                try { subjectName = await cert.SubjectName; } catch (e) {}
-                if (!subjectName) { try { subjectName = await cert.get_SubjectName(); } catch (e) {} }
-
-                try { validTo = await cert.ValidToDate; } catch (e) {}
-                if (!validTo) { try { validTo = await cert.get_ValidToDate(); } catch (e) {} }
-
-                try { validFrom = await cert.ValidFromDate; } catch (e) {}
-                if (!validFrom) { try { validFrom = await cert.get_ValidFromDate(); } catch (e) {} }
-
-                try { thumbprint = await cert.Thumbprint; } catch (e) {}
-                if (!thumbprint) { try { thumbprint = await cert.get_Thumbprint(); } catch (e) {} }
-
-                if (!thumbprint) continue;
-
-                let cn = subjectName;
-                const cnMatch = subjectName.match(/CN=([^,]+)/);
-                if (cnMatch) cn = cnMatch[1];
-                let inn = '';
-                const innMatch = subjectName.match(/ИНН=([^,]+)/) || subjectName.match(/ИНН ЮЛ=([^,]+)/) || subjectName.match(/INN=([^,]+)/);
-                if (innMatch) inn = innMatch[1];
-
-                const isExpired = validTo ? (new Date(validTo).getTime() < Date.now()) : false;
-
-                results.push({
-                    thumbprint: thumbprint.toUpperCase(),
-                    subject: cn || 'Сертификат УКЭП',
-                    inn: inn,
-                    validTo: validTo,
-                    validFrom: validFrom,
-                    rawSubject: subjectName,
-                    isExpired: isExpired
-                });
-            } catch (ce) {
-                console.debug("Error inspecting cert item:", ce);
-            }
-        }
-        await oStore.Close();
     } catch (e) {
-        console.warn("Direct cadesplugin store read note:", e);
+        cryptoProCerts = [];
+        throw new Error(`Плагин КриптоПро не отвечает: ${cadesErrorText(e)}`);
     }
+
+    const byThumb = new Map();
+    const errors = [];
+
+    for (const kind of CADES_STORE_KINDS) {
+        let oStore = null;
+        try {
+            oStore = await openCadesStore(kind);
+            const certs = await oStore.Certificates;
+            const count = await certs.Count;
+            for (let i = 1; i <= count; i++) {
+                try {
+                    const info = await readCadesCertInfo(await certs.Item(i));
+                    if (info && !byThumb.has(info.thumbprint)) {
+                        byThumb.set(info.thumbprint, { ...info, store: kind });
+                    }
+                } catch (ce) {
+                    console.debug("Error inspecting cert item:", ce);
+                }
+            }
+        } catch (e) {
+            const text = `${CADES_STORE_LABELS[kind]}: ${cadesErrorText(e)}`;
+            errors.push(text);
+            console.warn("CryptoPro store read failed —", text);
+        }
+        await closeCadesStore(oStore);
+    }
+
+    const results = Array.from(byThumb.values());
 
     // Sort: valid certificates first (newest expiration date first), expired certificates last
     results.sort((a, b) => {
@@ -169,6 +267,10 @@ async function loadCryptoProCerts() {
     });
 
     cryptoProCerts = results;
+
+    if (results.length === 0 && errors.length > 0) {
+        throw new Error(`Не удалось прочитать сертификаты: ${errors.join('; ')}`);
+    }
     return results;
 }
 
@@ -194,9 +296,9 @@ async function populateCertificatesDropdown(customTargetId = null, userTriggered
 
         if (!certs || certs.length === 0) {
             updatePluginBadges('warning', '⚠️ Нет сертификатов');
-            updateOptions('<option value="">-- В хранилище "Личные" нет сертификатов --</option>');
+            updateOptions('<option value="">-- Сертификатов нет ни в «Личных», ни на токенах --</option>');
             if (userTriggered) {
-                showToast('КриптоПро', 'В личном хранилище сертификатов не найдено. Проверьте подключение токена (Рутокен/USB).', 'warning');
+                showToast('КриптоПро', 'Плагин работает, но сертификатов нет ни в хранилище «Личные», ни на подключённых токенах. Проверьте, что токен (Рутокен/USB) вставлен и виден в «Инструментах КриптоПро».', 'warning');
             }
             return;
         }
@@ -281,7 +383,8 @@ async function populateCertificatesDropdown(customTargetId = null, userTriggered
     } catch (err) {
         console.error("populateCertificatesDropdown error:", err);
         updatePluginBadges('error', '❌ Ошибка плагина');
-        updateOptions(`<option value="">-- Ошибка: ${err.message || 'Плагин не отвечает'} --</option>`);
+        const errText = String(err.message || 'Плагин не отвечает').replace(/[<>&"]/g, ch => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;' }[ch]));
+        updateOptions(`<option value="">-- Ошибка: ${errText} --</option>`);
         if (userTriggered) {
             showToast('Ошибка КриптоПро', err.message || 'Не удалось связаться с плагином', 'error');
         }
@@ -326,32 +429,20 @@ async function signDataWithCryptoPro(base64Data, thumbprint) {
 
     // Direct CAdES plugin
     if (window.cadesplugin) {
-        await window.cadesplugin;
-        const CURRENT_USER = (window.cadesplugin.CAPICOM_CURRENT_USER_STORE !== undefined) ? window.cadesplugin.CAPICOM_CURRENT_USER_STORE : 2;
-        const MY_STORE = (window.cadesplugin.CAPICOM_MY_STORE !== undefined) ? window.cadesplugin.CAPICOM_MY_STORE : "My";
-        const STORE_OPEN_MAX = (window.cadesplugin.CAPICOM_STORE_OPEN_MAXIMUM_ALLOWED !== undefined) ? window.cadesplugin.CAPICOM_STORE_OPEN_MAXIMUM_ALLOWED : 2;
+        const { cert, store } = await findCadesCertificate(targetThumb);
+        try {
+            const oSigner = await window.cadesplugin.CreateObjectAsync("CAdESCOM.CPSigner");
+            await oSigner.propset_Certificate(cert);
+            await oSigner.propset_CheckCertificate(false);
 
-        const oStore = await window.cadesplugin.CreateObjectAsync("CAdESCOM.Store");
-        await oStore.Open(CURRENT_USER, MY_STORE, STORE_OPEN_MAX);
-        const certs = await oStore.Certificates;
-        const found = await certs.Find(window.cadesplugin.CAPICOM_CERTIFICATE_FIND_SHA1_HASH, targetThumb);
-        if ((await found.Count) === 0) {
-            await oStore.Close();
-            throw new Error(`Сертификат с отпечатком ${targetThumb} не найден в хранилище`);
+            const oSignedData = await window.cadesplugin.CreateObjectAsync("CAdESCOM.CadesSignedData");
+            await oSignedData.propset_ContentEncoding(window.cadesplugin.CADESCOM_BASE64_TO_BINARY);
+            await oSignedData.propset_Content(base64Data);
+
+            return await oSignedData.SignCades(oSigner, window.cadesplugin.CADESCOM_CADES_BES, true);
+        } finally {
+            await closeCadesStore(store);
         }
-        const cert = await found.Item(1);
-
-        const oSigner = await window.cadesplugin.CreateObjectAsync("CAdESCOM.CPSigner");
-        await oSigner.propset_Certificate(cert);
-        await oSigner.propset_CheckCertificate(false);
-
-        const oSignedData = await window.cadesplugin.CreateObjectAsync("CAdESCOM.CadesSignedData");
-        await oSignedData.propset_ContentEncoding(window.cadesplugin.CADESCOM_BASE64_TO_BINARY);
-        await oSignedData.propset_Content(base64Data);
-
-        const signature = await oSignedData.SignCades(oSigner, window.cadesplugin.CADESCOM_CADES_BES, true);
-        await oStore.Close();
-        return signature;
     }
 
     throw new Error("Плагин КриптоПро недоступен для создания подписи");
@@ -416,22 +507,7 @@ async function silentCheckAndRefreshCzToken() {
         }
 
         if (!signature && window.cadesplugin) {
-            await window.cadesplugin;
-            const oStore = await window.cadesplugin.CreateObjectAsync("CAdESCOM.Store");
-            await oStore.Open(2, "My", 2);
-            const certs = await oStore.Certificates;
-            const found = await certs.Find(window.cadesplugin.CAPICOM_CERTIFICATE_FIND_SHA1_HASH, targetThumb);
-            if ((await found.Count) > 0) {
-                const cert = await found.Item(1);
-                const oSigner = await window.cadesplugin.CreateObjectAsync("CAdESCOM.CPSigner");
-                await oSigner.propset_Certificate(cert);
-
-                const oSignedData = await window.cadesplugin.CreateObjectAsync("CAdESCOM.CadesSignedData");
-                await oSignedData.propset_Content(challenge.data);
-
-                signature = await oSignedData.SignCades(oSigner, window.cadesplugin.CADESCOM_CADES_BES, false);
-            }
-            await oStore.Close();
+            signature = await signAttachedWithCades(targetThumb, challenge.data);
         }
 
         if (!signature) return;
@@ -526,26 +602,7 @@ async function forceRefreshCzTokenViaBrowser(sellerId) {
             }
 
             if (!signature && window.cadesplugin) {
-                await window.cadesplugin;
-                const CURRENT_USER = (window.cadesplugin.CAPICOM_CURRENT_USER_STORE !== undefined) ? window.cadesplugin.CAPICOM_CURRENT_USER_STORE : 2;
-                const MY_STORE = (window.cadesplugin.CAPICOM_MY_STORE !== undefined) ? window.cadesplugin.CAPICOM_MY_STORE : "My";
-                const STORE_OPEN_MAX = (window.cadesplugin.CAPICOM_STORE_OPEN_MAXIMUM_ALLOWED !== undefined) ? window.cadesplugin.CAPICOM_STORE_OPEN_MAXIMUM_ALLOWED : 2;
-
-                const oStore = await window.cadesplugin.CreateObjectAsync("CAdESCOM.Store");
-                await oStore.Open(CURRENT_USER, MY_STORE, STORE_OPEN_MAX);
-                const certs = await oStore.Certificates;
-                const found = await certs.Find(window.cadesplugin.CAPICOM_CERTIFICATE_FIND_SHA1_HASH, targetThumb);
-                if ((await found.Count) > 0) {
-                    const cert = await found.Item(1);
-                    const oSigner = await window.cadesplugin.CreateObjectAsync("CAdESCOM.CPSigner");
-                    await oSigner.propset_Certificate(cert);
-
-                    const oSignedData = await window.cadesplugin.CreateObjectAsync("CAdESCOM.CadesSignedData");
-                    await oSignedData.propset_Content(challenge.data);
-
-                    signature = await oSignedData.SignCades(oSigner, window.cadesplugin.CADESCOM_CADES_BES, false);
-                }
-                await oStore.Close();
+                signature = await signAttachedWithCades(targetThumb, challenge.data);
             }
 
             if (!signature) {
@@ -583,6 +640,8 @@ async function forceRefreshCzTokenViaBrowser(sellerId) {
 window.initCryptoProPlugin = initCryptoProPlugin;
 window.checkPluginLoaded = checkPluginLoaded;
 window.loadCryptoProCerts = loadCryptoProCerts;
+window.findCadesCertificate = findCadesCertificate;
+window.signAttachedWithCades = signAttachedWithCades;
 window.populateCertificatesDropdown = populateCertificatesDropdown;
 window.signDataWithCryptoPro = signDataWithCryptoPro;
 window.signBase64WithCades = signDataWithCryptoPro;

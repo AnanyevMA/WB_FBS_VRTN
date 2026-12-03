@@ -603,47 +603,21 @@ async function fetchCzTokenViaBrowser() {
 
         if (statusEl) statusEl.innerHTML = '<span style="color:var(--primary-hover);">✍️ Подписание сертификатом УКЭП...</span>';
 
-        // 2. Open cert store and find matching cert
-        const oStore = await window.cadesplugin.CreateObjectAsync("CAdESCOM.Store");
-        await oStore.Open(window.cadesplugin.CAPICOM_CURRENT_USER_STORE, window.cadesplugin.CAPICOM_MY_STORE, window.cadesplugin.CAPICOM_STORE_OPEN_MAXIMUM_ALLOWED);
-        const certs = await oStore.Certificates;
-        const count = await certs.Count;
-
-        if (count === 0) {
-            throw new Error("В хранилище сертификатов не найдено личных сертификатов УКЭП");
+        // 2. Find the certificate: personal store or a connected token
+        const certList = await loadCryptoProCerts();
+        if (!certList.length) {
+            throw new Error("Сертификаты УКЭП не найдены ни в хранилище «Личные», ни на подключённых токенах");
         }
 
-        // Pick selected cert or matching INN cert or first cert
-        const targetThumbprint = document.getElementById('seller_cert_path').value.trim();
-        let selectedCert = null;
-
-        for (let i = 1; i <= count; i++) {
-            const c = await certs.Item(i);
-            const thumb = await c.Thumbprint;
-            const sub = await c.SubjectName;
-            if (targetThumbprint && thumb.toLowerCase() === targetThumbprint.toLowerCase()) {
-                selectedCert = c;
-                break;
-            }
-            if (inn && sub.includes(inn)) {
-                selectedCert = c;
-                break;
-            }
-        }
-        if (!selectedCert) {
-            selectedCert = await certs.Item(1);
-        }
+        // Pick selected cert, then matching INN cert, then first valid cert
+        const targetThumbprint = document.getElementById('seller_cert_path').value.trim().toUpperCase();
+        const selectedCert = (targetThumbprint && certList.find(c => c.thumbprint === targetThumbprint))
+            || certList.find(c => !c.isExpired && (c.inn === inn || (c.rawSubject || '').includes(inn)))
+            || certList.find(c => !c.isExpired)
+            || certList[0];
 
         // 3. Create attached CMS signature of authData
-        const oSigner = await window.cadesplugin.CreateObjectAsync("CAdESCOM.CPSigner");
-        await oSigner.propset_Certificate(selectedCert);
-
-        const oSignedData = await window.cadesplugin.CreateObjectAsync("CAdESCOM.CadesSignedData");
-        await oSignedData.propset_Content(authData);
-
-        // Attached signature (false = attached content in signed blob)
-        const signature = await oSignedData.SignCades(oSigner, window.cadesplugin.CADESCOM_CADES_BES, false);
-        await oStore.Close();
+        const signature = await signAttachedWithCades(selectedCert.thumbprint, authData);
 
         if (statusEl) statusEl.innerHTML = '<span style="color:var(--primary-hover);">🔐 Получение токена сессии ГИС МТ...</span>';
 

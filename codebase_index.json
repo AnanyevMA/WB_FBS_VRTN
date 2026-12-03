@@ -1,7 +1,7 @@
 {
   "version": "1.0.0",
   "system": "WB FBS Manager Codebase Symbol Index",
-  "updated_at": "2026-12-03T15:57:48.616319+00:00",
+  "updated_at": "2026-12-03T16:12:02.327072+00:00",
   "description": "Two-tier AST-generated code index. Agents query this index to pinpoint exact functions/classes before reading full files.",
   "total_files": 211,
   "files": [
@@ -18246,7 +18246,7 @@
     {
       "file": "frontend/index.html",
       "layer": "frontend",
-      "hash": "fcebb8c1d3ad",
+      "hash": "e88b70dcf899",
       "docstring": "Single Page Application Dashboard (HTML/CSS/JS)",
       "classes": [],
       "functions": [],

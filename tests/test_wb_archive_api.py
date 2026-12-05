@@ -212,6 +212,46 @@ async def test_sync_seller_archive_orders_creates_and_updates():
             assert kinfo_new.order_id == new_order_id
 
 
+@pytest.mark.asyncio
+async def test_sync_archive_new_kiz_without_parsed_gtin():
+    """КИЗ, из которого не удалось извлечь GTIN, регистрируется с запасным GTIN, а не роняет синхронизацию."""
+    async with AsyncSessionLocal() as db:
+        seller_id = str(uuid.uuid4())
+        seller = Seller(
+            id=seller_id,
+            name="Archive No GTIN Seller",
+            cz_inn="190207495060",
+            wb_api_token_encrypted="encrypted_wb_token",
+        )
+        db.add(seller)
+        await db.commit()
+
+        order_id = int(str(uuid.uuid4().int)[:9])
+        kiz = f"UNPARSEABLE_KIZ_{uuid.uuid4().hex[:10]}"
+        mock_archive_data = [{
+            "id": order_id,
+            "createdAt": "2026-09-10T12:00:00Z",
+            "product": {"article": "ART-NG", "name": "Товар без GTIN"},
+            "status": {"supplierStatus": "complete", "wbStatus": "canceled_by_client"},
+            "metaDetails": [{"key": "sgtin", "value": kiz, "decision": "sgtinIntroduced"}],
+        }]
+
+        with patch("app.services.wb_archive_service.decrypt", return_value="raw_token"), \
+             patch("app.services.wb_archive_service.parse_kiz_code", return_value={}), \
+             patch("app.services.wb_client.WBClient.get_all_archive_orders", new_callable=AsyncMock) as mock_all:
+            mock_all.return_value = mock_archive_data
+            summary = await sync_seller_archive_orders_recent_months(seller=seller, db=db, months_count=1)
+
+        assert summary["orders_created"] == 1
+        assert summary["kiz_linked"] == 1
+        kinfo = (await db.execute(
+            KizProductInfo.__table__.select().where(KizProductInfo.kiz_code == kiz)
+        )).first()
+        assert kinfo is not None
+        assert kinfo.gtin == "00000000000000"
+        assert kinfo.order_id == order_id
+
+
 async def _get_auth_headers(client: AsyncClient) -> dict:
     from app.config import settings
     res = await client.post(

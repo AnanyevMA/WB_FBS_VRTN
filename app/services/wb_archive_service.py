@@ -214,7 +214,7 @@ async def _upsert_archive_order(
     # Link/Register KizProductInfo
     if kiz_code:
         if not existing_kinfo:
-            gtin_val = parse_kiz_code(kiz_code).get("gtin") or str(meta_details.get("gtin") or "") or "00000000000000"
+            gtin_val = parse_kiz_code(kiz_code).get("gtin") or "00000000000000"
             new_kinfo = KizProductInfo(
                 id=str(uuid.uuid4()),
                 seller_id=str(seller.id),

@@ -8,7 +8,7 @@ This service asks True API for the final status of every such document and recor
 """
 import copy
 import logging
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
 from sqlalchemy import String, cast, select
@@ -28,6 +28,20 @@ from app.services.cz_client import (
 from app.services.encryption import decrypt
 
 logger = logging.getLogger(__name__)
+
+# Statuses computed from the submission results; any other status (CANCELLED) is set by the user or a rebuild
+RESULT_BATCH_STATUSES = {BatchStatus.COMPLETED, BatchStatus.PARTIALLY_COMPLETED, BatchStatus.FAILED}
+# An older batch keeps its status and gets only per-document results: a partial status would put it back
+# in the signing queue with operations a newer reconciliation has already handled
+BATCH_STATUS_MAX_AGE = timedelta(hours=72)
+
+
+def _status_may_change(batch: KizSignatureBatch, now: datetime) -> bool:
+    if batch.status not in RESULT_BATCH_STATUSES or batch.signed_at is None:
+        return False
+    signed_at = batch.signed_at if batch.signed_at.tzinfo else batch.signed_at.replace(tzinfo=timezone.utc)
+    return now - signed_at <= BATCH_STATUS_MAX_AGE
+
 
 def _batch_status(results: List[Dict[str, Any]]) -> BatchStatus:
     failed = sum(1 for r in results if r.get("status") == "FAILED")
@@ -162,7 +176,8 @@ async def _recheck_with_client(
             submission["failed"] = sum(1 for r in results if r.get("status") == "FAILED")
             batch.submission_results = submission
             flag_modified(batch, "submission_results")
-            batch.status = _batch_status(results)
+            if _status_may_change(batch, now):
+                batch.status = _batch_status(results)
 
     await db.commit()
     return summary

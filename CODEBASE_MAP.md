@@ -1,7 +1,7 @@
 # 🗺️ Карта Архитектуры и Символов Проекта (Codebase Map)
 
 > **Автоматически сгенерированный индекс кодовой базы**  
-> **Дата актуализации**: 2026-12-03 16:30:28 UTC | **Файлов проиндексировано**: 212  
+> **Дата актуализации**: 2026-12-05 06:51:16 UTC | **Файлов проиндексировано**: 212  
 > **Правило для ИИ-Агентов**: Перед открытием файлов используйте этот справочник или `codebase_index.json` для точечной локализации кода и экономии контекстных токенов.
 
 ---
@@ -64,7 +64,7 @@
 | [`app/services/codebase_indexer.py`](file:///D:/PyCharm_Projects/WB FBS/app/services/codebase_indexer.py) | `CodebaseIndexer` | — | Codebase Semantic & Symbol Indexer — WB FBS Manager |
 | [`app/services/crypto_service.py`](file:///D:/PyCharm_Projects/WB FBS/app/services/crypto_service.py) | `CryptoSignatureError` | `_find_cryptopro_bin`, `sign_document`, `_mock_signature`, `is_cryptopro_available`, +еще 1 | КриптоПро Digital Signature Service |
 | [`app/services/cz_client.py`](file:///D:/PyCharm_Projects/WB FBS/app/services/cz_client.py) | `CZAPIError`, `CZUnauthorizedError`, `CZDocumentError`, `CZClient` | `parse_cz_token_expiration` | True API & СУЗ 5.0 Client — интеграция с ГИС МТ / СУЗ-Облако 3.0.38 (Честный Знак) |
-| [`app/services/cz_document_recheck.py`](file:///D:/PyCharm_Projects/WB FBS/app/services/cz_document_recheck.py) | — | `_batch_status`, `_update_order`, `_recheck_with_client`, `recheck_in_progress_documents` | Recheck of signature batch documents left in IN_PROGRESS. |
+| [`app/services/cz_document_recheck.py`](file:///D:/PyCharm_Projects/WB FBS/app/services/cz_document_recheck.py) | — | `_status_may_change`, `_batch_status`, `_update_order`, `_recheck_with_client`, +еще 1 | Recheck of signature batch documents left in IN_PROGRESS. |
 | [`app/services/encryption.py`](file:///D:/PyCharm_Projects/WB FBS/app/services/encryption.py) | `EncryptionService` | `_get_fernet`, `encrypt`, `decrypt` | Encryption Service — шифрование чувствительных данных (токены API, credentials) |
 | [`app/services/kb_service.py`](file:///D:/PyCharm_Projects/WB FBS/app/services/kb_service.py) | `KBService` | — | Knowledge Base Service & Fast Two-Tier Search Engine — WB FBS Manager |
 | [`app/services/kiz_event_collectors.py`](file:///D:/PyCharm_Projects/WB FBS/app/services/kiz_event_collectors.py) | `CollectResult` | `clean_cis_of`, `parse_event_datetime`, `_price`, `_text`, +еще 15 | KIZ Event Collectors — WB FBS Manager |
@@ -174,7 +174,7 @@
 | [`tests/test_cz_background_sync.py`](file:///D:/PyCharm_Projects/WB FBS/tests/test_cz_background_sync.py) | — | `_make_dummy_jwt`, `test_parse_cz_token_expiration`, `_get_auth_headers`, `test_get_cz_token_status_jwt_exp`, +еще 3 | Unit and Integration Tests for CZ Background Sync & Token Keep-Alive (Option 1). |
 | [`tests/test_cz_client_and_queues.py`](file:///D:/PyCharm_Projects/WB FBS/tests/test_cz_client_and_queues.py) | — | `test_encryption_service_compatibility`, `test_cz_client_authenticate_flow`, `test_cz_client_suz_endpoints_and_cises_info`, `test_agent_task_queue_decorators_match_manifest`, +еще 3 | Unit & Integration tests for CZClient, SUZ 3.0.38 endpoints, Task Queues, and EncryptionService. |
 | [`tests/test_cz_client_ismp_submission.py`](file:///D:/PyCharm_Projects/WB FBS/tests/test_cz_client_ismp_submission.py) | — | `test_post_ismp_document_success`, `test_post_ismp_document_retries_on_network_error`, `test_post_ismp_document_raises_422`, `test_post_ismp_document_raises_401` | Модуль кодовой базы |
-| [`tests/test_cz_document_recheck.py`](file:///D:/PyCharm_Projects/WB FBS/tests/test_cz_document_recheck.py) | — | `setup_test_db`, `_seed`, `_doc_info`, `test_recheck_records_final_document_statuses`, +еще 3 | Tests for the recheck of signature batch documents left in IN_PROGRESS |
+| [`tests/test_cz_document_recheck.py`](file:///D:/PyCharm_Projects/WB FBS/tests/test_cz_document_recheck.py) | — | `setup_test_db`, `_seed`, `_doc_info`, `test_recheck_records_final_document_statuses`, +еще 5 | Tests for the recheck of signature batch documents left in IN_PROGRESS |
 | [`tests/test_cz_true_api_v4_polling.py`](file:///D:/PyCharm_Projects/WB FBS/tests/test_cz_true_api_v4_polling.py) | — | `test_cz_client_get_document_info_v4_endpoint`, `test_cz_client_extract_document_error_text`, `test_wait_for_document_polling_progression_to_checked_ok`, `test_wait_for_document_checked_not_ok_raises_cz_document_error`, +еще 5 | Модуль кодовой базы |
 | [`tests/test_e2e_item_returns_lifecycle.py`](file:///D:/PyCharm_Projects/WB FBS/tests/test_e2e_item_returns_lifecycle.py) | — | `db_session`, `_create_seller`, `test_cross_returns_then_excise_report_correlation`, `test_cross_celery_periodic_and_manual_rest_sync_idempotence`, +еще 13 | Tier 3 & Tier 4 Tests: End-to-End Item Returns Lifecycle & Cross-Feature Integration. |
 | [`tests/test_frontend_scripts.py`](file:///D:/PyCharm_Projects/WB FBS/tests/test_frontend_scripts.py) | — | `_html`, `_loaded_scripts`, `_page`, `test_scripts_do_not_redeclare_top_level_names`, +еще 7 | Frontend scripts share one global scope, so a repeated top-level let/const stops the whole |

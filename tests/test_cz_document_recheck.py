@@ -24,7 +24,7 @@ async def setup_test_db():
         await ensure_initial_admin(session)
 
 
-async def _seed(db, order_doc_status="IN_PROGRESS"):
+async def _seed(db, order_doc_status="IN_PROGRESS", batch_status=BatchStatus.COMPLETED, signed_at=None):
     seller_id = str(uuid.uuid4())
     seller = Seller(id=seller_id, name="Recheck Seller", cz_inn="190207495060", cz_token_encrypted="tok", wb_api_token_encrypted="mock_token")
     db.add(seller)
@@ -44,8 +44,8 @@ async def _seed(db, order_doc_status="IN_PROGRESS"):
         id=str(uuid.uuid4()),
         seller_id=seller_id,
         source="unified_reconciliation",
-        status=BatchStatus.COMPLETED,
-        signed_at=datetime.now(timezone.utc),
+        status=batch_status,
+        signed_at=signed_at or datetime.now(timezone.utc),
         submission_results={"results": [
             {"kiz_code": "0104630199252612215*RECHECK_A", "order_id": order_id, "doc_id": "doc-a", "status": "IN_PROGRESS", "cz_status": "IN_PROGRESS"},
             {"kiz_code": "0104630199252612215*RECHECK_B", "order_id": None, "doc_id": "doc-b", "status": "IN_PROGRESS", "cz_status": "IN_PROGRESS"},
@@ -146,3 +146,33 @@ async def test_wait_for_document_tolerates_more_not_found_answers():
         answers_iter = list(answers)
         with pytest.raises(CZAPIError):
             await CZClient(inn="1").wait_for_document("d", max_attempts=12, interval_seconds=0)
+
+
+@pytest.mark.asyncio
+async def test_recheck_keeps_cancelled_batch_status():
+    async with AsyncSessionLocal() as db:
+        seller, batch, _ = await _seed(db, batch_status=BatchStatus.CANCELLED)
+        client = AsyncMock()
+        client.get_document_info = AsyncMock(side_effect=_doc_info)
+
+        await recheck_in_progress_documents(db=db, seller=seller, client=client)
+
+        await db.refresh(batch)
+        by_doc = {r["doc_id"]: r for r in batch.submission_results["results"]}
+        assert by_doc["doc-b"]["status"] == "FAILED"
+        assert batch.status == BatchStatus.CANCELLED
+
+
+@pytest.mark.asyncio
+async def test_recheck_keeps_status_of_old_batch():
+    async with AsyncSessionLocal() as db:
+        seller, batch, _ = await _seed(db, signed_at=datetime(2026, 9, 30, tzinfo=timezone.utc))
+        client = AsyncMock()
+        client.get_document_info = AsyncMock(side_effect=_doc_info)
+
+        await recheck_in_progress_documents(db=db, seller=seller, client=client)
+
+        await db.refresh(batch)
+        by_doc = {r["doc_id"]: r for r in batch.submission_results["results"]}
+        assert by_doc["doc-b"]["status"] == "FAILED"
+        assert batch.status == BatchStatus.COMPLETED

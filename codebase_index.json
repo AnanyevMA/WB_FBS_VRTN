@@ -1,7 +1,7 @@
 {
   "version": "1.0.0",
   "system": "WB FBS Manager Codebase Symbol Index",
-  "updated_at": "2026-12-03T16:30:28.181906+00:00",
+  "updated_at": "2026-12-05T06:51:16.691892+00:00",
   "description": "Two-tier AST-generated code index. Agents query this index to pinpoint exact functions/classes before reading full files.",
   "total_files": 212,
   "files": [
@@ -6360,10 +6360,20 @@
     {
       "file": "app/services/cz_document_recheck.py",
       "layer": "services",
-      "hash": "0b10f4246293",
+      "hash": "293c5fa09d8c",
       "docstring": "Recheck of signature batch documents left in IN_PROGRESS.",
       "classes": [],
       "functions": [
+        {
+          "name": "_status_may_change",
+          "is_async": false,
+          "args": [
+            "batch",
+            "now"
+          ],
+          "decorators": [],
+          "docstring": ""
+        },
         {
           "name": "_batch_status",
           "is_async": false,
@@ -11246,7 +11256,7 @@
     {
       "file": "tests/test_cz_document_recheck.py",
       "layer": "tests",
-      "hash": "8ec33e70ab5f",
+      "hash": "a5105cfc5340",
       "docstring": "Tests for the recheck of signature batch documents left in IN_PROGRESS",
       "classes": [],
       "functions": [
@@ -11264,7 +11274,9 @@
           "is_async": true,
           "args": [
             "db",
-            "order_doc_status"
+            "order_doc_status",
+            "batch_status",
+            "signed_at"
           ],
           "decorators": [],
           "docstring": ""
@@ -11307,6 +11319,24 @@
         },
         {
           "name": "test_wait_for_document_tolerates_more_not_found_answers",
+          "is_async": true,
+          "args": [],
+          "decorators": [
+            "pytest.mark.asyncio"
+          ],
+          "docstring": ""
+        },
+        {
+          "name": "test_recheck_keeps_cancelled_batch_status",
+          "is_async": true,
+          "args": [],
+          "decorators": [
+            "pytest.mark.asyncio"
+          ],
+          "docstring": ""
+        },
+        {
+          "name": "test_recheck_keeps_status_of_old_batch",
           "is_async": true,
           "args": [],
           "decorators": [
